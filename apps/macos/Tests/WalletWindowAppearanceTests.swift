@@ -1,16 +1,11 @@
 import XCTest
 import SwiftUI
 import AppKit
-import Metal
 @testable import CreditCardMac
 
 @MainActor
 final class WalletWindowAppearanceTests: XCTestCase {
     private func renderBitmap<V: View>(_ content: V, size: NSSize, scheme: ColorScheme) throws -> NSBitmapImageRep {
-        if MTLCreateSystemDefaultDevice() != nil {
-            let renderer = ImageRenderer(content: content)
-            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
-        }
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
@@ -18,6 +13,8 @@ final class WalletWindowAppearanceTests: XCTestCase {
             defer: false
         )
         defer { window.orderOut(nil) }
+        window.isOpaque = true
+        window.backgroundColor = .clear
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: content)
         host.frame = NSRect(origin: .zero, size: size)
@@ -39,11 +36,11 @@ final class WalletWindowAppearanceTests: XCTestCase {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = WalletPalette(skin: skin, scheme: scheme)
                 let referenceBitmap = try renderBitmap(
-                    palette.background.frame(width: 2, height: 2).environment(\.colorScheme, scheme),
-                    size: NSSize(width: 2, height: 2),
+                    palette.background.frame(width: 4, height: 4).environment(\.colorScheme, scheme),
+                    size: NSSize(width: 4, height: 4),
                     scheme: scheme
                 )
-                let expected = try XCTUnwrap(referenceBitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+                let expected = try XCTUnwrap(referenceBitmap.colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB))
                 for reduceTransparency in [false, true] {
                     appearance.reduceTransparency = reduceTransparency
                     let bitmap = try renderBitmap(

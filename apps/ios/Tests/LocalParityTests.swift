@@ -382,13 +382,15 @@ final class LocalParityTests: XCTestCase {
         // 凸印斜杠 `/` 误识为 `1` 与 BIN 命中发卡行
         let embossed = CardImageTextScanner.parseCardFields(
             from: [
-                "6225 88O0 0000 0005",
+                "6225 88O0 0000 0001",
                 "GOOD THRU 09130"
             ],
             countries: ["中国"],
             banks: ["招商银行"],
             levels: []
         )
+        XCTAssertEqual(embossed.cardNumber, "6225880000000001")
+        XCTAssertTrue(embossed.isLuhnValid)
         XCTAssertEqual(embossed.expiry, "09/30")
         XCTAssertEqual(embossed.bank, "招商银行")
         XCTAssertEqual(embossed.country, "中国")
