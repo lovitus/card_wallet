@@ -1,6 +1,6 @@
 import Foundation
 
-/// Contract v1: currency-separated credit pools and Gregorian civil-day calculations.
+/// Contract v1 & v1.1: currency-separated credit pools, Gregorian civil-day calculations, and deterministic UTF-16 sorting.
 public enum WalletCardRules {
     public struct CreditPool: Hashable, Sendable {
         public let country: String
@@ -8,8 +8,57 @@ public enum WalletCardRules {
         public let currency: String
     }
 
+    private static let mmyySlashRegex = try! NSRegularExpression(pattern: "^(\\d{1,2})\\s*/\\s*(\\d{2}|\\d{4})$")
+    private static let isoExpiryRegex = try! NSRegularExpression(pattern: "^(\\d{4})-(\\d{1,2})(?:-\\d{1,2})?$")
+    private static let formatterLock = NSLock()
+    private nonisolated(unsafe) static let decimalFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter
+    }()
+
     public static func currency(_ card: SharedCard) -> String {
         (card.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    public static func currencySymbol(for currencyCode: String?) -> String {
+        let normalized = (currencyCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !normalized.isEmpty, normalized != "未设置" else { return "" }
+        switch normalized {
+        case "CNY", "CNH": return "¥"
+        case "USD": return "$"
+        case "HKD": return "HK$"
+        case "EUR": return "€"
+        case "JPY": return "JP¥"
+        case "GBP": return "£"
+        default: return "\(normalized) "
+        }
+    }
+
+    public static func formatAmount(_ amount: Double, currency currencyCode: String? = nil) -> String {
+        let fallback = (amount.isFinite && amount >= Double(Int64.min) && amount < Double(Int64.max))
+            ? "\(Int64(amount))"
+            : String(format: "%.0f", amount)
+        formatterLock.lock()
+        let amountString = decimalFormatter.string(from: NSNumber(value: amount)) ?? fallback
+        formatterLock.unlock()
+        return "\(currencySymbol(for: currencyCode))\(amountString)"
+    }
+
+    public static func normalizedDigits(_ cardNumber: String) -> String {
+        cardNumber.filter { $0 >= "0" && $0 <= "9" }
+    }
+
+    public static func duplicateCards(
+        for cardNumber: String,
+        excludingCardID: String? = nil,
+        in cards: [SharedCard]
+    ) -> [SharedCard] {
+        let digits = normalizedDigits(cardNumber)
+        guard digits.count >= 8 else { return [] }
+        return cards.filter { item in
+            item.id != excludingCardID && normalizedDigits(item.cardNumber) == digits
+        }
     }
 
     public static func pool(_ card: SharedCard) -> CreditPool {
@@ -82,6 +131,9 @@ public enum WalletCardRules {
         fields.append(card.equity ?? "")
         fields.append(card.remark ?? "")
         fields.append(String(card.limit ?? 0))
+        if card.isInitialScan {
+            fields.append("初始扫描 initial scan 初始掃描")
+        }
         let brand = CardBrand.detect(from: card.cardNumber, level: card.level)
         fields.append(brand.displayName)
         fields.append(brand.searchKeywords)
@@ -98,28 +150,155 @@ public enum WalletCardRules {
         return (index ?? searchText(card)).contains(text) || (isNumber && number.contains(compact))
     }
 
+    public static func effectiveAnnualFee(_ card: SharedCard) -> Double {
+        if card.cardCategory == "debit" || card.isQualified == "3" { return 0.0 }
+        guard let fee = card.annualFee, fee.isFinite, fee > 0 else { return 0.0 }
+        return fee
+    }
+
+    public static func addedTimestamp(_ card: SharedCard) -> Double {
+        if let created = card.createdAt, created.isFinite, created > 0 {
+            return created
+        }
+        return card.lastModifyTime
+    }
+
+    /// Parses `MM/YY`, `MM/YYYY`, or `YYYY-MM[-DD]` into `year * 12 + month` (`1...12` month), returning `nil` if invalid.
+    public static func expiryMonthIndex(_ valid: String?) -> Int? {
+        guard let raw = valid?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        if let match = mmyySlashRegex.firstMatch(in: raw, range: range),
+           let mRange = Range(match.range(at: 1), in: raw),
+           let yRange = Range(match.range(at: 2), in: raw),
+           let month = Int(raw[mRange]),
+           let rawYear = Int(raw[yRange]),
+           (1...12).contains(month) {
+            let yearText = raw[yRange]
+            let year = yearText.count == 2 ? (2000 + rawYear) : rawYear
+            return year * 12 + month
+        }
+        if let match = isoExpiryRegex.firstMatch(in: raw, range: range),
+           let yRange = Range(match.range(at: 1), in: raw),
+           let mRange = Range(match.range(at: 2), in: raw),
+           let year = Int(raw[yRange]),
+           let month = Int(raw[mRange]),
+           (1...12).contains(month) {
+            return year * 12 + month
+        }
+        return nil
+    }
+
+    @inline(__always)
+    public static func utf16Compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        var lIter = lhs.utf16.makeIterator()
+        var rIter = rhs.utf16.makeIterator()
+        while true {
+            switch (lIter.next(), rIter.next()) {
+            case let (l?, r?):
+                if l != r { return l < r ? .orderedAscending : .orderedDescending }
+            case (nil, _?):
+                return .orderedAscending
+            case (_?, nil):
+                return .orderedDescending
+            case (nil, nil):
+                return .orderedSame
+            }
+        }
+    }
+
+    private static func compareTrimmedIdentity(_ a: SharedCard, _ b: SharedCard) -> ComparisonResult {
+        let fields: [(String, String)] = [
+            (a.country.trimmingCharacters(in: .whitespacesAndNewlines), b.country.trimmingCharacters(in: .whitespacesAndNewlines)),
+            (a.bank.trimmingCharacters(in: .whitespacesAndNewlines), b.bank.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ((a.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines), (b.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+        ]
+        for (left, right) in fields {
+            let cmp = utf16Compare(left, right)
+            if cmp != .orderedSame { return cmp }
+        }
+        return utf16Compare(a.id, b.id)
+    }
+
     public static func sorted(_ cards: [SharedCard], key: String, today: Date = Date(), timeZone: TimeZone = .current) -> [SharedCard] {
+        let needsDays = key.hasPrefix("interest-")
+        let needsExpiry = key.hasPrefix("expiry-")
         let rows = cards.map { card in
-            (card: card, days: key.hasPrefix("interest-") ? interestFreeDays(card, today: today, timeZone: timeZone) : 0)
+            (
+                card: card,
+                days: needsDays ? interestFreeDays(card, today: today, timeZone: timeZone) : 0,
+                expiry: needsExpiry ? expiryMonthIndex(card.valid) : nil
+            )
         }
         return rows.sorted { a, b in
             switch key {
+            case "manual":
+                if let lo = a.card.sortOrder, let ro = b.card.sortOrder {
+                    if lo != ro { return lo < ro }
+                } else if a.card.sortOrder != nil {
+                    return true
+                } else if b.card.sortOrder != nil {
+                    return false
+                }
+                return compareTrimmedIdentity(a.card, b.card) == .orderedAscending
+
+            case "addedTime", "added-asc":
+                let left = addedTimestamp(a.card)
+                let right = addedTimestamp(b.card)
+                if left != right { return key == "added-asc" ? left < right : left > right }
+
+            case "country-asc":
+                let lc = a.card.country.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rc = b.card.country.trimmingCharacters(in: .whitespacesAndNewlines)
+                if lc.isEmpty != rc.isEmpty { return !lc.isEmpty }
+                let countryCmp = utf16Compare(lc, rc)
+                if countryCmp != .orderedSame { return countryCmp == .orderedAscending }
+                let bankCmp = utf16Compare(
+                    a.card.bank.trimmingCharacters(in: .whitespacesAndNewlines),
+                    b.card.bank.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                if bankCmp != .orderedSame { return bankCmp == .orderedAscending }
+                let aliasCmp = utf16Compare(
+                    (a.card.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                    (b.card.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                if aliasCmp != .orderedSame { return aliasCmp == .orderedAscending }
+
+            case "fee-desc", "fee-asc":
+                let left = effectiveAnnualFee(a.card)
+                let right = effectiveAnnualFee(b.card)
+                if left != right { return key == "fee-asc" ? left < right : left > right }
+
+            case "expiry-asc", "expiry-desc":
+                switch (a.expiry, b.expiry) {
+                case let (l?, r?):
+                    if l != r { return key == "expiry-asc" ? l < r : l > r }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+
             case "limit-asc", "limit-desc":
-                let left = a.card.cardCategory == "debit" ? 0 : max(0, a.card.limit ?? 0)
-                let right = b.card.cardCategory == "debit" ? 0 : max(0, b.card.limit ?? 0)
+                let leftVal = (a.card.limit?.isFinite == true) ? a.card.limit! : 0
+                let rightVal = (b.card.limit?.isFinite == true) ? b.card.limit! : 0
+                let left = a.card.cardCategory == "debit" ? 0 : max(0, leftVal)
+                let right = b.card.cardCategory == "debit" ? 0 : max(0, rightVal)
                 if left != right { return key == "limit-asc" ? left < right : left > right }
+
             case "interest-asc", "interest-desc":
                 if a.days < 0 && b.days >= 0 { return false }
                 if a.days >= 0 && b.days < 0 { return true }
                 if a.days != b.days { return key == "interest-asc" ? a.days < b.days : a.days > b.days }
+
             case "modifyTime":
                 if a.card.lastModifyTime != b.card.lastModifyTime { return a.card.lastModifyTime > b.card.lastModifyTime }
+
             default:
-                for (left, right) in [(a.card.country, b.card.country), (a.card.bank, b.card.bank), (a.card.alias ?? "", b.card.alias ?? "")] {
-                    if left != right { return left < right }
-                }
+                return compareTrimmedIdentity(a.card, b.card) == .orderedAscending
             }
-            return a.card.id < b.card.id
+            return utf16Compare(a.card.id, b.card.id) == .orderedAscending
         }.map { $0.card }
     }
 }

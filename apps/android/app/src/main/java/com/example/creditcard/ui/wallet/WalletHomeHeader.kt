@@ -49,6 +49,9 @@ internal fun WalletHomeHeader(
     favoritesOnly: Boolean,
     favoriteCount: Int,
     onFavoritesChange: (Boolean) -> Unit,
+    initialScanOnly: Boolean = false,
+    initialScanCount: Int = 0,
+    onInitialScanChange: (Boolean) -> Unit = {},
     isSyncing: Boolean,
     syncType: String,
     syncReady: Boolean,
@@ -233,24 +236,27 @@ internal fun WalletHomeHeader(
             }
         }
 
-        // 单行紧凑筛选条：常规屏下全部/信用/储蓄/☆紧挨靠左，窄屏大字号下分类可横滚且☆与视图切换永不被挤出
+        // 单行紧凑筛选条：常规屏下全部/信用/储蓄/初始扫描/☆完整并排不裁切，窄屏大字号下分类可横滚且☆与视图切换永不被挤出
+        val compactChips = initialScanCount > 0 || initialScanOnly
+        val chipGap = if (compactChips) 5.dp else 6.dp
+        val chipPadH = if (compactChips) 8.dp else 10.dp
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(chipGap),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(end = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(chipGap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(chipGap),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf(
@@ -272,7 +278,7 @@ internal fun WalletHomeHeader(
                             )
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                modifier = Modifier.padding(horizontal = chipPadH),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -284,6 +290,13 @@ internal fun WalletHomeHeader(
                                 )
                             }
                         }
+                    }
+                    if (initialScanCount > 0 || initialScanOnly) {
+                        WalletInitialScanFilterChip(
+                            selected = initialScanOnly,
+                            count = initialScanCount,
+                            onSelectedChange = onInitialScanChange
+                        )
                     }
                 }
                 WalletFavoritesChip(

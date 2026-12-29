@@ -43,8 +43,12 @@ struct CardDetailView: View {
             Color(.systemGroupedBackground).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 20) {
-                    // 大卡片展示
+                    // 大卡片展示（支持正背面 3D 翻转）
                     cardHeroSection
+
+                    if card.isInitialScan {
+                        initialScanCallout
+                    }
 
                     // 敏感信息防窥区
                     sensitiveInfoSection
@@ -76,11 +80,16 @@ struct CardDetailView: View {
                         remarkSection(remark)
                     }
 
-                    // 修改时间
-                    Text("最后修改：\(DateCalculator.formatTimestampDateTime(card.lastModifyTime))")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .padding(.bottom, 8)
+                    // 创建与修改时间
+                    VStack(spacing: 3) {
+                        if let createdAt = card.createdAt, createdAt > 0 {
+                            Text("添加时间：\(DateCalculator.formatTimestampDateTime(createdAt))")
+                        }
+                        Text("最后修改：\(DateCalculator.formatTimestampDateTime(card.lastModifyTime))")
+                    }
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .padding(.bottom, 8)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -92,7 +101,7 @@ struct CardDetailView: View {
                     .zIndex(2)
             }
         }
-        .navigationTitle(card.bank)
+        .navigationTitle(card.displayBankTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -120,7 +129,7 @@ struct CardDetailView: View {
             Button("删除", role: .destructive) { onDelete(card); dismiss() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("删除后将无法恢复，确认删除\"\(card.bank)\"吗？")
+            Text("删除后将无法恢复，确认删除\"\(card.displayBankTitle)\"吗？")
         }
         .sheet(item: $selectedPreviewImage) { asset in
             ImagePreviewView(asset: asset)
@@ -134,7 +143,35 @@ struct CardDetailView: View {
 
     // MARK: - 大卡片
     private var cardHeroSection: some View {
-        CreditCardView(card: card, onCopyCardNumber: copyCardNumber)
+        CreditCardView(card: card, allowsFlip: true, onCopyCardNumber: copyCardNumber)
+    }
+
+    private var initialScanCallout: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "doc.viewfinder.fill")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.orange)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("初始扫描待补全")
+                    .font(.system(.subheadline, weight: .bold))
+                Text("此卡片由扫描快捷保存，补全国家、发卡行、卡号与有效期后会自动转为完整状态。")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button("去补全") {
+                onEdit(card)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.orange.opacity(0.26), lineWidth: 1)
+        )
     }
 
     // MARK: - 敏感信息
@@ -197,12 +234,12 @@ struct CardDetailView: View {
                 Divider().padding(.leading, 16)
                 infoRow(label: "卡级别", value: card.level ?? "—")
                 Divider().padding(.leading, 16)
-                infoRow(label: "发卡国家", value: card.country)
+                infoRow(label: "发卡国家", value: card.displayCountryTitle)
                 Divider().padding(.leading, 16)
                 infoRow(label: "币种", value: displayCurrency(card.type))
                 if let limit = card.limit, limit > 0, card.cardCategory != "debit" {
                     Divider().padding(.leading, 16)
-                    infoRow(label: "授信额度", value: formatCurrency(limit, currency: card.type ?? ""))
+                    infoRow(label: "授信额度", value: WalletCardRules.formatAmount(limit, currency: card.type))
                 }
             }
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
@@ -323,7 +360,7 @@ struct CardDetailView: View {
             sectionHeader(title: "年费信息", icon: "dollarsign.circle.fill", color: .yellow)
             VStack(spacing: 0) {
                 if let annualFee = card.annualFee, annualFee > 0 {
-                    infoRow(label: "年费金额", value: formatCurrency(annualFee, currency: card.type ?? ""))
+                    infoRow(label: "年费金额", value: WalletCardRules.formatAmount(annualFee, currency: card.type))
                     Divider().padding(.leading, 16)
                 }
                 infoRow(label: "年费状态") {
@@ -450,14 +487,18 @@ struct CardDetailView: View {
 
     // MARK: - Helpers
     private var cleanCardNumber: String {
-        card.cardNumber.filter { $0.isNumber }
+        WalletCardRules.normalizedDigits(card.cardNumber)
     }
 
     private var maskedCardNumber: String {
-        "•••• •••• •••• \(String(cleanCardNumber.suffix(4)))"
+        guard !cleanCardNumber.isEmpty else { return String(localized: "待补全卡号") }
+        return cleanCardNumber.count >= 4
+            ? "•••• •••• •••• \(String(cleanCardNumber.suffix(4)))"
+            : cleanCardNumber
     }
 
     private var formattedFullNumber: String {
+        guard !cleanCardNumber.isEmpty else { return String(localized: "待补全卡号") }
         var result = ""
         for (index, char) in cleanCardNumber.enumerated() {
             if index > 0 && index % 4 == 0 { result += " " }
@@ -516,30 +557,6 @@ struct CardDetailView: View {
         }
     }
 
-    private func formatCurrency(_ amount: Double, currency: String) -> String {
-        let normalizedCurrency = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let formattedNumber: String = {
-            if amount.isFinite && amount >= Double(Int64.min) && amount < Double(Int64.max) {
-                return Int64(amount).formatted()
-            }
-            return String(format: "%.0f", amount)
-        }()
-        guard !normalizedCurrency.isEmpty else {
-            return formattedNumber
-        }
-        let symbol: String
-        switch normalizedCurrency {
-        case "CNY", "CNH": symbol = "¥"
-        case "USD": symbol = "$"
-        case "HKD": symbol = "HK$"
-        case "EUR": symbol = "€"
-        case "JPY": symbol = "JP¥"
-        case "GBP": symbol = "£"
-        default: symbol = normalizedCurrency + " "
-        }
-        return "\(symbol)\(formattedNumber)"
-    }
-
     private func displayCurrency(_ currency: String?) -> String {
         let value = (currency ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         return value.isEmpty ? "未设置" : value
@@ -593,7 +610,18 @@ struct CardDetailView: View {
                             Button {
                                 selectedPreviewImage = asset
                             } label: {
-                                CachedCardThumbnailView(asset: asset, width: 150, height: 96)
+                                ZStack(alignment: .topLeading) {
+                                    CachedCardThumbnailView(asset: asset, width: 150, height: 96)
+                                    if let side = asset.side {
+                                        Text(side == "front" ? "正面" : "背面")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.9), in: Capsule())
+                                            .padding(6)
+                                    }
+                                }
                             }
                             .buttonStyle(.plain)
                             Text(asset.name.isEmpty ? asset.source : asset.name)

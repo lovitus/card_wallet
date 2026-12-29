@@ -57,8 +57,14 @@ object AppStorageManager {
             File(databasePath.absolutePath + "-journal")
         ).sumOf { it.safeSize() }
 
-        val cardsResult = runCatching {
-            DatabaseHelper(appContext).use { db -> db.getAllCards() }
+        val useInMemoryCards = SyncCoordinator.localDataState.value == LocalCardLoadState.READY &&
+            !SecurityLockManager.state.value.locked
+        val cardsResult = if (useInMemoryCards) {
+            Result.success(SyncCoordinator.cardsFlow.value)
+        } else {
+            runCatching {
+                DatabaseHelper(appContext).use { db -> db.getAllCards() }
+            }
         }
         val cards = cardsResult.getOrDefault(emptyList())
         val inlineImageBytes = cards.sumOf { card ->

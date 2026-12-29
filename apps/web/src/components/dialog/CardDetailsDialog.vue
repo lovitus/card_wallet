@@ -11,6 +11,10 @@
     <el-tabs>
       <!-- 总览标签页 -->
       <el-tab-pane label="总览">
+        <div v-if="cardInfo.isInitialScan" class="details-initial-scan-banner">
+          <el-tag type="warning" effect="dark" size="small">初始扫描</el-tag>
+          <span>该卡片由扫描快速存档，可在编辑卡片中补全有效期、账单及额度信息。</span>
+        </div>
         <el-descriptions :column="2" border>
           <!-- 基本信息 -->
           <el-descriptions-item label="国家">{{ cardInfo.country }}</el-descriptions-item>
@@ -71,6 +75,9 @@
           <el-descriptions-item label="最后修改时间" :span="2">
             <div style="white-space: pre-line">{{ lastModifyTime }}</div>
           </el-descriptions-item>
+          <el-descriptions-item v-if="createdAtDisplay" label="添加时间" :span="2">
+            <div>{{ createdAtDisplay }}</div>
+          </el-descriptions-item>
         </el-descriptions>
       </el-tab-pane>
 
@@ -120,7 +127,7 @@
 
       <el-tab-pane label="卡片媒体">
         <div v-if="normalizedCardImages.length" class="card-media-summary">
-          共 {{ normalizedCardImages.length }} 张图片 · 附件总大小 {{ formatFileSize(cardImagesTotalSize) }}
+          共 {{ normalizedCardImages.length }} 张图片 · 附件总大小 {{ formatByteSize(cardImagesTotalSize) }}
         </div>
         <div v-if="normalizedCardImages.length" class="card-media-grid">
           <div
@@ -136,9 +143,13 @@
               preview-teleported
             />
             <div class="card-media-meta">
-              <strong>{{ image.label }}</strong>
+              <div class="card-media-title-row">
+                <strong>{{ image.label }}</strong>
+                <el-tag v-if="image.side === 'front'" size="small" type="primary">正面</el-tag>
+                <el-tag v-else-if="image.side === 'back'" size="small" type="success">背面</el-tag>
+              </div>
               <span>上传时间 {{ formatImageUploadTime(image.createdAt) }}</span>
-              <span>文件大小 {{ formatFileSize(dataUrlByteSize(image.src)) }}</span>
+              <span>文件大小 {{ formatByteSize(dataUrlByteSize(image.src)) }}</span>
             </div>
           </div>
         </div>
@@ -174,6 +185,9 @@
           <el-descriptions-item label="最后修改时间" :span="2">
             <div style="white-space: pre-line">{{ lastModifyTime }}</div>
           </el-descriptions-item>
+          <el-descriptions-item v-if="createdAtDisplay" label="添加时间" :span="2">
+            <div>{{ createdAtDisplay }}</div>
+          </el-descriptions-item>
         </el-descriptions>
       </el-tab-pane>
     </el-tabs>
@@ -193,7 +207,13 @@ import WalletBrandMark from '../common/WalletBrandMark.vue'
 import { getDaysFromNow } from '../../utils/dateCalculator'
 import { useAutoLock } from '@/composables/useAutoLock'
 import { formatCardTimestamp } from '@/utils/cardTimestamp'
-import { resolveCardImageSrc, cardImageLabel } from '@/utils/cardImageDisplay'
+import {
+  cardImageLabel,
+  dataUrlByteSize,
+  formatByteSize,
+  formatImageUploadTime,
+  resolveCardImageSrc
+} from '@/utils/cardImageDisplay'
 
 export default {
   name: 'CardDetailsDialog',
@@ -241,6 +261,10 @@ export default {
       if (!this.cardInfo.lastModifyTime) return '-'
       return formatCardTimestamp(this.cardInfo.lastModifyTime)
     },
+    createdAtDisplay() {
+      if (!this.cardInfo.createdAt) return ''
+      return formatCardTimestamp(this.cardInfo.createdAt)
+    },
     nextAnnualFeeCollectionTimeDisplay() {
       return this.cardInfo.nextAnnualFeeCollectionTime
         ? formatCardTimestamp(this.cardInfo.nextAnnualFeeCollectionTime)
@@ -269,6 +293,7 @@ export default {
           return {
             id: item.id || `image-${index}`,
             src,
+            side: item.side === 'front' || item.side === 'back' ? item.side : '',
             createdAt: Number(item.createdAt) || 0,
             label: cardImageLabel(item)
           }
@@ -288,36 +313,11 @@ export default {
   },
 
   methods: {
+    dataUrlByteSize,
+    formatByteSize,
+    formatImageUploadTime,
     handleClose() {
       this.dialogVisible = false
-    },
-    formatCardNumber(cardNumber) {
-      if (!cardNumber) return ''
-      // 去除已有空白后每4个字符添加一个空格
-      return String(cardNumber).replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim()
-    },
-    dataUrlByteSize(value) {
-      const encoded = String(value || '').split('base64,').pop().replace(/\s/g, '')
-      if (!encoded) return 0
-      const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
-      return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding)
-    },
-    formatFileSize(bytes) {
-      const value = Math.max(0, Number(bytes) || 0)
-      if (value < 1024) return `${value} B`
-      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-      if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
-      return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`
-    },
-    formatImageUploadTime(timestamp) {
-      const value = Number(timestamp)
-      if (!Number.isFinite(value) || value <= 0) return '未知'
-      const date = new Date(value < 1e12 ? value * 1000 : value)
-      if (Number.isNaN(date.getTime())) return '未知'
-      return date.toLocaleString('zh-CN', {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', hour12: false
-      })
     }
   }
 }
@@ -331,6 +331,26 @@ export default {
   .details-content {
     white-space: pre-wrap;
     word-break: break-all;
+  }
+
+  .details-initial-scan-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--el-color-warning-light-9);
+    border: 1px solid var(--el-color-warning-light-5);
+    color: var(--el-text-color-regular);
+    font-size: 12.5px;
+  }
+
+  .card-media-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
 
   .card-media-grid {

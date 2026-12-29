@@ -194,7 +194,7 @@ struct StatisticsView: View {
                 .foregroundColor(color)
                 .font(.system(size: 18))
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.bank)
+                Text(card.displayBankTitle)
                     .font(.system(.subheadline, weight: .semibold))
                 Text(card.alias ?? (card.level ?? ""))
                     .font(.system(size: 12))
@@ -235,7 +235,7 @@ struct StatisticsView: View {
                             .font(.system(.body, weight: .semibold))
                             .foregroundColor(.secondary)
                         Spacer()
-                        Text(formatCurrency(pair.value, currency: pair.key))
+                        Text(WalletCardRules.formatAmount(pair.value, currency: pair.key))
                             .font(.system(.title3, design: .rounded, weight: .bold))
                             .foregroundStyle(LinearGradient(colors: [.cyan, .blue], startPoint: .leading, endPoint: .trailing))
                     }
@@ -395,7 +395,7 @@ struct StatisticsView: View {
                     .foregroundColor(index == 0 ? Color(hex: "#FFD700") : .secondary)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.card.bank)
+                Text(item.card.displayBankTitle)
                     .font(.system(.subheadline, weight: .semibold))
                 Text(item.card.alias ?? (item.card.level ?? ""))
                     .font(.system(size: 11))
@@ -420,30 +420,6 @@ struct StatisticsView: View {
                 .font(.system(.subheadline, weight: .semibold))
                 .foregroundColor(.primary)
         }
-    }
-
-    private func formatCurrency(_ amount: Double, currency: String) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        let fallback = (amount.isFinite && amount >= Double(Int64.min) && amount < Double(Int64.max))
-            ? "\(Int64(amount))"
-            : String(format: "%.0f", amount)
-        let amountString = formatter.string(from: NSNumber(value: amount)) ?? fallback
-
-        guard currency != "未设置" else {
-            return amountString
-        }
-        let symbol: String
-        switch currency {
-        case "CNY", "CNH": symbol = "¥"
-        case "USD": symbol = "$"
-        case "HKD": symbol = "HK$"
-        case "EUR": symbol = "€"
-        case "JPY": symbol = "JP¥"
-        case "GBP": symbol = "£"
-        default: symbol = "\(currency) "
-        }
-        return "\(symbol)\(amountString)"
     }
 
     private func updateSelectedBrand(from angle: Double?) {

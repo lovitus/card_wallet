@@ -1,4 +1,4 @@
-import { normalizeCardTimeFields, toCardTimestamp } from '@/utils/cardTimestamp'
+import { normalizeCardTimeFields, normalizeCreatedAt, toCardTimestamp } from '@/utils/cardTimestamp'
 import { allowedCardField } from '@/utils/cardFutureFields'
 
 export const SYNC_SCHEMA_VERSION = '4.0.0'
@@ -23,10 +23,18 @@ const stableValue = (value) => {
   }, {})
 }
 
-const normalizeCardImageForSync = (image) => {
+const normalizeCardImageForSync = (image, usedSides = null) => {
   if (!image || typeof image !== 'object' || Array.isArray(image)) return image
   return Object.keys(image).sort().reduce((result, key) => {
     if (!allowedCardField(key)) return result
+    if (key === 'side') {
+      const side = image.side
+      if ((side === 'front' || side === 'back') && (!usedSides || !usedSides.has(side))) {
+        usedSides?.add(side)
+        result.side = side
+      }
+      return result
+    }
     if (image[key] !== undefined) {
       result[key] = image[key]
     }
@@ -42,10 +50,30 @@ export const normalizeCardForSync = (card = {}, { includeLastModifyTime = true }
       if (card[key] === true) result.isFavorite = true
       return result
     }
+    if (key === 'isInitialScan') {
+      if (card[key] === true) result.isInitialScan = true
+      return result
+    }
+    if (key === 'sortOrder') {
+      const raw = card[key]
+      if (raw !== null && raw !== undefined && raw !== '') {
+        const num = Number(raw)
+        if (Number.isFinite(num)) result.sortOrder = Math.trunc(num)
+      }
+      return result
+    }
+    if (key === 'createdAt') {
+      const createdAt = normalizeCreatedAt(card[key])
+      if (createdAt !== null) result.createdAt = createdAt
+      return result
+    }
     if (card[key] !== undefined) {
-      result[key] = key === 'cardImages' && Array.isArray(card[key])
-        ? card[key].map(normalizeCardImageForSync)
-        : card[key]
+      if (key === 'cardImages' && Array.isArray(card[key])) {
+        const usedSides = new Set()
+        result[key] = card[key].map(img => normalizeCardImageForSync(img, usedSides))
+      } else {
+        result[key] = card[key]
+      }
     }
     return result
   }, {})

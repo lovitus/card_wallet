@@ -1127,6 +1127,7 @@ public final class SyncCoordinator: ObservableObject {
         appendField(&fields, label: "年费", oldValue: amountText(oldCard.annualFee), newValue: amountText(newCard.annualFee))
         appendField(&fields, label: "共享额度", oldValue: oldCard.isSharedLimit ? "是" : "否", newValue: newCard.isSharedLimit ? "是" : "否")
         appendField(&fields, label: "收藏", oldValue: oldCard.isFavorite ? "已收藏" : "未收藏", newValue: newCard.isFavorite ? "已收藏" : "未收藏")
+        appendField(&fields, label: "初始扫描", oldValue: oldCard.isInitialScan ? "待补全" : "已完成", newValue: newCard.isInitialScan ? "待补全" : "已完成")
         return Array(fields.prefix(9))
     }
 

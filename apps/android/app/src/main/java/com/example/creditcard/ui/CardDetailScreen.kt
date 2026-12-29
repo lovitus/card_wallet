@@ -63,6 +63,7 @@ import com.example.creditcard.data.DatabaseHelper
 import com.example.creditcard.data.SharedCard
 import com.example.creditcard.theme.*
 import com.example.creditcard.ui.components.AppBackButton
+import com.example.creditcard.ui.components.ZoomableImage
 import com.example.creditcard.utils.AnnualFeeDetectionKind
 import com.example.creditcard.utils.CardImageCodec
 import com.example.creditcard.utils.CardExpiryStatus
@@ -70,6 +71,8 @@ import com.example.creditcard.utils.CardReminderRules
 import com.example.creditcard.utils.SyncCoordinator
 import com.example.creditcard.utils.ThemeManager
 import com.example.creditcard.utils.CardScanProgressManager
+import com.example.creditcard.utils.WalletCardRules
+import com.example.creditcard.utils.WalletFormatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -144,6 +147,7 @@ fun CardDetailScreen(
     // 敏感信息防窥状态控制（1Hz 秒数更新 + 独立绘制层插值，减少 20 倍重组）
     var isNumberVisible by remember { mutableStateOf(false) }
     var isCvvVisible by remember { mutableStateOf(false) }
+    var showBackFace by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(5) }
     val issuerLogo = remember(card.bank, card.country) { WalletLogoCatalog.match(card.bank, card.country) }
     val cardNetwork = remember(card.cardNumber, card.level) { WalletNetwork.fromCard(card.cardNumber, card.level) }
@@ -232,7 +236,7 @@ fun CardDetailScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 1. 黄金比例实体卡面（响应自定义金属芯片偏好与防窥展开）
+            // 1. 黄金比例实体卡面（支持 Apple Wallet 正背面 3D 翻转、自定义裁切贴面与防窥展开）
             WalletCardFace(
                 card = card,
                 favorite = card.isFavorite,
@@ -244,10 +248,93 @@ fun CardDetailScreen(
                 },
                 showChip = walletPreferences.state.showCardChip,
                 revealNumber = isNumberVisible,
-                onClick = {}
+                showBackFace = showBackFace,
+                revealCvv = isCvvVisible,
+                onClick = { showBackFace = !showBackFace }
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            false to R.string.wallet_card_face_front,
+                            true to R.string.wallet_card_face_back
+                        ).forEach { (isBack, labelRes) ->
+                            val selectedFace = showBackFace == isBack
+                            Surface(
+                                onClick = { showBackFace = isBack },
+                                shape = CircleShape,
+                                color = if (selectedFace) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier.testTag(if (isBack) "detail_face_back" else "detail_face_front")
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selectedFace) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selectedFace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (card.isInitialScan) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0x1FD97706),
+                    border = BorderStroke(1.dp, Color(0x66D97706))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.wallet_initial_scan_banner_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD97706)
+                            )
+                            Text(
+                                text = stringResource(R.string.wallet_initial_scan_banner_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = { onEdit(cardId) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFD97706),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.wallet_initial_scan_complete_btn),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             // 2. 四枚高频快捷操作胶囊（内嵌丝滑环形倒计时，零布局跳动）
             Row(
@@ -450,6 +537,11 @@ fun CardDetailScreen(
                     DetailDivider(isDark = isDark)
                     InfoRow(label = stringResource(R.string.wallet_detail_alias), value = card.alias)
                 }
+                DetailDivider(isDark = isDark)
+                InfoRow(
+                    label = stringResource(R.string.wallet_detail_added_time),
+                    value = formatDateTime(WalletCardRules.effectiveAddedAt(card))
+                )
                 DetailDivider(isDark = isDark)
                 InfoRow(label = stringResource(R.string.wallet_detail_modified), value = formatDateTime(card.lastModifyTime))
             }
@@ -1031,6 +1123,25 @@ private fun MediaThumbnail(
                 }
             }
 
+            val sideBadgeLabel = (preview as? PreviewImage.Asset)?.asset?.side?.let { side ->
+                when (side) {
+                    "front" -> stringResource(R.string.wallet_card_face_front)
+                    "back" -> stringResource(R.string.wallet_card_face_back)
+                    else -> null
+                }
+            }
+            if (sideBadgeLabel != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .background(Color.Black.copy(alpha = 0.68f), shape = RoundedCornerShape(7.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(sideBadgeLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -1194,24 +1305,8 @@ private fun decodePreviewBitmap(preview: PreviewImage, thumbnail: Boolean = fals
     }
 }
 
-private fun formatCurrencyAmount(currency: String, value: Double): String {
-    val currencyCode = currency.trim()
-    val symbol = when (currencyCode.uppercase()) {
-        "CNY", "JPY" -> "¥"
-        "USD" -> "$"
-        "EUR" -> "€"
-        "GBP" -> "£"
-        "HKD" -> "HK$"
-        "MOP" -> "MOP$"
-        "TWD" -> "NT$"
-        "SGD" -> "S$"
-        "AUD" -> "A$"
-        "CAD" -> "C$"
-        else -> ""
-    }
-    val amountText = "$symbol${String.format("%,.2f", value)}"
-    return listOf(currencyCode, amountText).filter { it.isNotBlank() }.joinToString(" ")
-}
+private fun formatCurrencyAmount(currency: String, value: Double): String =
+    WalletFormatters.formatCurrencyAmount(currency, value)
 
 private fun annualFeeAmountText(card: SharedCard): String {
     return if (card.annualFee > 0.0) {
@@ -1228,10 +1323,8 @@ private fun displayOrDash(value: String?): String {
 /**
  * 实时卡号格式化（加上 4 位空格）
  */
-fun formatSpacingCardNumber(rawNum: String): String {
-    val clean = rawNum.replace(" ", "")
-    return clean.chunked(4).joinToString("  ")
-}
+fun formatSpacingCardNumber(rawNum: String): String =
+    WalletFormatters.formatSpacingCardNumber(rawNum)
 
 /**
  * 获取年费收取提示
@@ -1287,70 +1380,4 @@ private fun formatPreviewUploadTime(preview: PreviewImage, unknownLabel: String)
     return if (timestamp > 0) formatDateTime(timestamp) else unknownLabel
 }
 
-private fun formatFileSize(bytes: Long): String {
-    val value = bytes.coerceAtLeast(0L)
-    return when {
-        value < 1024 -> "$value B"
-        value < 1024L * 1024 -> String.format(java.util.Locale.CHINA, "%.1f KB", value / 1024.0)
-        value < 1024L * 1024 * 1024 -> String.format(java.util.Locale.CHINA, "%.1f MB", value / 1024.0 / 1024.0)
-        else -> String.format(java.util.Locale.CHINA, "%.1f GB", value / 1024.0 / 1024.0 / 1024.0)
-    }
-}
-
-/**
- * 手势捏合缩放（Pinch-to-zoom）、双击还原与拖拽 pan 的大图渲染组件
- */
-@Composable
-private fun ZoomableImage(
-    bitmap: android.graphics.Bitmap,
-    contentDescription: String,
-    onScaleChanged: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var scale by remember(bitmap) { mutableStateOf(1f) }
-    var offset by remember(bitmap) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-
-    Box(
-        modifier = modifier
-            .clipToBounds()
-            .pointerInput(bitmap) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 5f)
-                    scale = newScale
-                    onScaleChanged(newScale)
-                    if (newScale > 1f) {
-                        offset += pan
-                    } else {
-                        offset = androidx.compose.ui.geometry.Offset.Zero
-                    }
-                }
-            }
-            .pointerInput(bitmap) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = androidx.compose.ui.geometry.Offset.Zero
-                        } else {
-                            scale = 2.5f
-                        }
-                        onScaleChanged(scale)
-                    }
-                )
-            }
-    ) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = contentDescription,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = scale,
-                    scaleY = scale,
-                    translationX = offset.x,
-                    translationY = offset.y
-                ),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit
-        )
-    }
-}
+private fun formatFileSize(bytes: Long): String = WalletFormatters.formatFileSize(bytes)

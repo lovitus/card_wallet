@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     private struct DerivedState {
         var favoriteIDs: Set<String> = []
+        var initialScanCount = 0
         var allCount = 0
         var creditCount = 0
         var debitCount = 0
@@ -18,19 +20,24 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var calendarDay = Date()
     @AppStorage(LocalCardPreferences.onlyFavoritesKey) private var onlyFavorites = false
-    @AppStorage(LocalCardPreferences.compactListKey) private var isCompactList = true
+    @AppStorage(LocalCardPreferences.displayModeKey) private var displayModeRaw = ""
     @AppStorage(LocalCardPreferences.walletSkinKey) private var walletSkinRaw = WalletSkin.classicBlue.rawValue
     @State private var reminderPrefs = LocalCardPreferences.reminderPreferences()
+    @State private var searchIndex: [String: String] = [:]
     @State private var derived = DerivedState()
     @State private var searchText = ""
+    @State private var onlyInitialScan = false
     @State private var categoryFilter: CardCategoryFilter = .all
     @AppStorage("wallet_card_group") private var groupBy: GroupOption = .bank
-    @AppStorage("wallet_card_sort") private var sortBy: SortOption = .limitDesc
+    @AppStorage("wallet_card_sort") private var sortBy: SortOption = .manual
     @State private var cardToEdit: SharedCard?
     @State private var isAddingNewCard = false
+    @State private var startAddInScanStep = false
     @State private var newCardCategory = "credit"
     @State private var selectedCard: SharedCard?
+    @State private var expandedStackCardID: String?
     @State private var showFilterSheet = false
+    @State private var showManualReorderSheet = false
     @State private var showSyncHistory = false
     @State private var showCloudSync = false
     @State private var showReminderPage = false
@@ -43,6 +50,21 @@ struct HomeView: View {
 
     private var currentSkin: WalletSkin {
         LocalCardPreferences.currentSkin(rawValue: walletSkinRaw)
+    }
+
+    private var displayMode: WalletDisplayMode {
+        if let parsed = WalletDisplayMode(rawValue: displayModeRaw) {
+            return parsed
+        }
+        return LocalCardPreferences.displayMode()
+    }
+
+    private func updateDisplayMode(_ mode: WalletDisplayMode) {
+        LocalCardPreferences.setDisplayMode(mode)
+        displayModeRaw = mode.rawValue
+        if mode != .walletStack {
+            expandedStackCardID = nil
+        }
     }
 
     enum CardCategoryFilter: String, CaseIterable {
@@ -79,10 +101,29 @@ struct HomeView: View {
         }
     }
 
+    private func rebuildSearchIndex() {
+        var next: [String: String] = [:]
+        next.reserveCapacity(syncCoordinator.cards.count)
+        for card in syncCoordinator.cards {
+            next[card.id] = WalletCardRules.searchText(card)
+        }
+        searchIndex = next
+    }
+
     private func recomputeDerivedState() {
         let cards = syncCoordinator.cards
         let favs = Set(cards.filter(\.isFavorite).map(\.id))
-        let searchMatched = cards.filter { (!onlyFavorites || favs.contains($0.id)) && WalletCardRules.matches($0, query: searchText) }
+        let initialScanTotal = cards.filter(\.isInitialScan).count
+        if initialScanTotal == 0 && onlyInitialScan {
+            onlyInitialScan = false
+        }
+        let activeInitialFilter = onlyInitialScan && initialScanTotal > 0
+
+        let searchMatched = cards.filter { card in
+            (!onlyFavorites || favs.contains(card.id)) &&
+            (!activeInitialFilter || card.isInitialScan) &&
+            WalletCardRules.matches(card, query: searchText, index: searchIndex[card.id])
+        }
 
         var creditCards: [SharedCard] = []
         var debitCards: [SharedCard] = []
@@ -103,6 +144,10 @@ struct HomeView: View {
         }
         let sorted = sortCards(categoryCards)
 
+        if let activeID = expandedStackCardID, !sorted.contains(where: { $0.id == activeID }) {
+            expandedStackCardID = nil
+        }
+
         let grouped: [(key: String, cards: [SharedCard])]
         if groupBy == .none {
             grouped = [("全部", sorted)]
@@ -114,8 +159,8 @@ struct HomeView: View {
                 case .none:    key = "全部"
                 case .bank:    key = BankNameNormalizer.normalizedKey(card.bank)
                 case .brand:   key = CardBrand.detect(from: card.cardNumber, level: card.level).displayName
-                case .level:   key = card.level ?? "未知级别"
-                case .country: key = card.country
+                case .level:   key = (card.level ?? "").isEmpty ? String(localized: "未知级别") : card.level!
+                case .country: key = card.country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "未设置地区") : card.country
                 }
                 groups[key, default: []].append(card)
             }
@@ -133,6 +178,7 @@ struct HomeView: View {
 
         derived = DerivedState(
             favoriteIDs: favs,
+            initialScanCount: initialScanTotal,
             allCount: searchMatched.count,
             creditCount: creditCards.count,
             debitCount: debitCards.count,
@@ -147,7 +193,6 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                // 背景
                 backgroundView
 
                 if syncCoordinator.cards.isEmpty {
@@ -163,6 +208,7 @@ struct HomeView: View {
                 CardEditView(
                     mode: "add",
                     initialCardCategory: newCardCategory,
+                    preferScanOnAppear: startAddInScanStep,
                     existingCards: syncCoordinator.cards
                 ) { newCard in
                     try await commitSubmittedCard(newCard, previousCard: nil)
@@ -179,12 +225,35 @@ struct HomeView: View {
                 }
             }
             .sheet(isPresented: $showFilterSheet) {
-                FilterSortSheet(groupBy: $groupBy, sortBy: $sortBy)
-                    .presentationDetents([.medium])
-                    .presentationDragIndicator(.visible)
+                FilterSortSheet(
+                    groupBy: $groupBy,
+                    sortBy: $sortBy,
+                    displayMode: Binding(
+                        get: { displayMode },
+                        set: { updateDisplayMode($0) }
+                    ),
+                    onOpenManualReorder: {
+                        showFilterSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            showManualReorderSheet = true
+                        }
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showManualReorderSheet) {
+                ManualCardReorderSheet(
+                    cards: WalletCardRules.sorted(syncCoordinator.cards, key: "manual", today: calendarDay)
+                ) { orderedIDs in
+                    applyManualCardOrder(orderedIDs)
+                }
             }
             .sheet(isPresented: $showBatchEditor) {
-                IOSBatchEditView(selectedCount: selectedCardIDs.count) { request in
+                IOSBatchEditView(
+                    selectedCount: selectedCardIDs.count,
+                    existingCards: syncCoordinator.cards
+                ) { request in
                     applyBatchUpdate(request)
                     exitSelectionMode()
                 }
@@ -242,17 +311,23 @@ struct HomeView: View {
                 }
             }
             .onChange(of: syncCoordinator.cards) { _, _ in
+                rebuildSearchIndex()
                 recomputeDerivedState()
                 checkStartupReminderIfNeeded()
             }
             .onChange(of: searchText) { _, _ in recomputeDerivedState() }
             .onChange(of: onlyFavorites) { _, _ in recomputeDerivedState() }
+            .onChange(of: onlyInitialScan) { _, _ in recomputeDerivedState() }
             .onChange(of: categoryFilter) { _, _ in recomputeDerivedState() }
             .onChange(of: groupBy) { _, _ in recomputeDerivedState() }
             .onChange(of: sortBy) { _, _ in recomputeDerivedState() }
             .onAppear {
+                if displayModeRaw.isEmpty {
+                    displayModeRaw = LocalCardPreferences.displayMode().rawValue
+                }
                 calendarDay = Date()
                 reminderPrefs = LocalCardPreferences.reminderPreferences()
+                rebuildSearchIndex()
                 recomputeDerivedState()
                 syncCoordinator.refreshWebDAVConfigurationState()
                 checkStartupReminderIfNeeded()
@@ -269,7 +344,6 @@ struct HomeView: View {
     private var backgroundView: some View {
         ZStack {
             Color(.systemGroupedBackground).ignoresSafeArea()
-            // 轻量径向渐变替代离屏高斯模糊，降低滚动期 GPU 合成开销
             RadialGradient(
                 colors: [currentSkin.accentColor.opacity(0.08), .clear],
                 center: .topLeading,
@@ -290,35 +364,45 @@ struct HomeView: View {
     // MARK: - 主内容
     private var mainContent: some View {
         VStack(spacing: 0) {
-            // 分类筛选 Tab
             categoryFilterBar
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
                 .background(Color(.systemGroupedBackground))
+
+            if derived.initialScanCount > 0 || sortBy == .manual || (displayMode == .walletStack && groupBy != .none) {
+                quickStatusChipBar
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .background(Color(.systemGroupedBackground))
+            }
 
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if reminderCount > 0 {
                         reminderBanner
                             .padding(.horizontal, 16)
-                            .padding(.top, 8)
+                            .padding(.top, 6)
                             .padding(.bottom, 10)
                     }
 
-                    // 卡片列表（分组）
-                    ForEach(groupedCards, id: \.key) { group in
-                        Section {
-                            ForEach(group.cards) { card in
-                                cardRow(card)
-                            }
-                        } header: {
-                            if groupBy != .none {
-                                groupHeader(group.key, count: group.cards.count)
+                    if displayMode == .walletStack && !isSelectionMode {
+                        walletStackSections
+                    } else {
+                        ForEach(groupedCards, id: \.key) { group in
+                            Section {
+                                ForEach(group.cards) { card in
+                                    cardRow(card)
+                                }
+                            } header: {
+                                if groupBy != .none {
+                                    groupHeader(group.key, count: group.cards.count)
+                                }
                             }
                         }
                     }
                 }
-                .padding(.bottom, 100)
+                .padding(.bottom, 104)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -329,6 +413,244 @@ struct HomeView: View {
         .overlay(alignment: .bottomTrailing) {
             if !isSelectionMode {
                 addFAB
+            }
+        }
+    }
+
+    // MARK: - 快捷状态筛选 / 排序调序芯片栏
+    private var quickStatusChipBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if derived.initialScanCount > 0 {
+                    Button {
+                        withAnimation(.spring(duration: 0.25)) {
+                            onlyInitialScan.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.viewfinder.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("初始扫描 (\(derived.initialScanCount))")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundColor(onlyInitialScan ? .white : .orange)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            onlyInitialScan ? Color.orange : Color.orange.opacity(0.13),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    if onlyInitialScan && !isSelectionMode {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isSelectionMode = true
+                                selectedCardIDs = Set(filteredCards.map(\.id))
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("批量补全")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor(currentSkin.accentColor)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(currentSkin.accentColor.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if sortBy == .manual && syncCoordinator.cards.count > 1 {
+                    Button {
+                        showManualReorderSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("调整顺序")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if displayMode == .walletStack && groupBy != .none {
+                    Button {
+                        withAnimation(.spring(duration: 0.3)) {
+                            groupBy = .none
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "rectangle.stack.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("合并为整包叠放")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundColor(currentSkin.accentColor)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(currentSkin.accentColor.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Apple Wallet 堆叠卡包区域
+    private var walletStackSections: some View {
+        VStack(spacing: 14) {
+            if let activeID = expandedStackCardID,
+               let activeCard = filteredCards.first(where: { $0.id == activeID }) {
+                expandedWalletHeroView(activeCard: activeCard)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+            } else {
+                ForEach(groupedCards, id: \.key) { group in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if groupBy != .none {
+                            groupHeader(group.key, count: group.cards.count)
+                        }
+                        WalletStackedDeckView(
+                            cards: group.cards,
+                            favoriteIDs: favoriteIDs,
+                            onSelectCard: { tapped in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                if group.cards.count == 1 && groupedCards.count == 1 {
+                                    selectedCard = tapped
+                                } else {
+                                    withAnimation(.spring(response: 0.44, dampingFraction: 0.84)) {
+                                        expandedStackCardID = tapped.id
+                                    }
+                                }
+                            },
+                            onContextMenuAction: { action, card in
+                                handleCardAction(action, for: card)
+                            },
+                            canReorderManually: sortBy == .manual && syncCoordinator.cards.count > 1
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                    }
+                }
+            }
+        }
+    }
+
+    private func expandedWalletHeroView(activeCard: SharedCard) -> some View {
+        let remainingCards = filteredCards.filter { $0.id != activeCard.id }
+        return VStack(spacing: 14) {
+            HStack {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) {
+                        expandedStackCardID = nil
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.down.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("收起卡堆")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundColor(.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Text("支持点击“背面”3D 翻转")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.secondary)
+            }
+
+            CreditCardView(
+                card: activeCard,
+                allowsFlip: true,
+                onTap: { selectedCard = activeCard }
+            )
+
+            // Wallet 快捷动作胶囊栏
+            HStack(spacing: 10) {
+                Button {
+                    selectedCard = activeCard
+                } label: {
+                    Label("详情", systemImage: "info.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    cardToEdit = activeCard
+                } label: {
+                    Label(
+                        activeCard.isInitialScan ? "补全信息" : "编辑",
+                        systemImage: activeCard.isInitialScan ? "doc.viewfinder.fill" : "pencil"
+                    )
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(activeCard.isInitialScan ? .white : .primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        activeCard.isInitialScan
+                            ? AnyShapeStyle(Color.orange)
+                            : AnyShapeStyle(.regularMaterial),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    toggleFavorite(activeCard)
+                } label: {
+                    Image(systemName: activeCard.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(activeCard.isFavorite ? .yellow : .primary)
+                        .frame(width: 44)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(activeCard.isFavorite ? "取消收藏" : "收藏卡片")
+            }
+
+            if !remainingCards.isEmpty {
+                VStack(spacing: 6) {
+                    Text("轻点下方卡叠切换或收起（其余 \(remainingCards.count) 张）")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+
+                    WalletCollapsedTrayView(
+                        cards: Array(remainingCards.prefix(5)),
+                        onSelect: { card in
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) {
+                                expandedStackCardID = card.id
+                            }
+                        },
+                        onCollapseAll: {
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.85)) {
+                                expandedStackCardID = nil
+                            }
+                        }
+                    )
+                }
+                .padding(.top, 8)
             }
         }
     }
@@ -410,9 +732,10 @@ struct HomeView: View {
         .background(Color(.systemGroupedBackground).opacity(0.9))
     }
 
-    // MARK: - 卡片行
+    // MARK: - 卡片行（平铺卡面 / 紧凑列表 / 批量选择模式）
     private func cardRow(_ card: SharedCard) -> some View {
-        Button {
+        let compact = displayMode == .compactList
+        return Button {
             if isSelectionMode {
                 toggleSelection(card)
             } else {
@@ -420,7 +743,7 @@ struct HomeView: View {
             }
         } label: {
             ZStack(alignment: .topTrailing) {
-                if isCompactList {
+                if compact {
                     CreditCardMiniView(card: card)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
@@ -434,9 +757,9 @@ struct HomeView: View {
                 if !isSelectionMode && favoriteIDs.contains(card.id) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isCompactList ? Color.accentColor : .yellow)
-                        .padding(.top, isCompactList ? 14 : 18)
-                        .padding(.trailing, isCompactList ? 26 : 30)
+                        .foregroundStyle(compact ? Color.accentColor : .yellow)
+                        .padding(.top, compact ? 14 : 18)
+                        .padding(.trailing, compact ? 26 : 30)
                         .accessibilityLabel("已收藏")
                 }
                 if isSelectionMode {
@@ -452,21 +775,72 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .contextMenu {
             if !isSelectionMode {
-                Button { toggleFavorite(card) } label: {
-                    Label(card.isFavorite ? "取消收藏" : "收藏卡片", systemImage: card.isFavorite ? "star.slash" : "star")
-                }
-                Button { cardToEdit = card } label: { Label("编辑", systemImage: "pencil") }
-                if card.cardCategory != "debit" {
-                    Button { updateAnnualFeeStatus(card, status: "1") } label: {
-                        Label("确认本周期年费已达标", systemImage: "checkmark.seal.fill")
-                    }
-                    Button { updateAnnualFeeStatus(card, status: "2") } label: {
-                        Label("标记年费未达标", systemImage: "exclamationmark.triangle.fill")
-                    }
-                }
-                Divider()
-                Button(role: .destructive) { deleteCard(card) } label: { Label("删除", systemImage: "trash") }
+                cardContextMenuItems(for: card)
             }
+        }
+    }
+
+    private enum CardQuickAction {
+        case toggleFavorite
+        case edit
+        case annualQualified
+        case annualUnqualified
+        case moveUp
+        case moveDown
+        case moveTop
+        case openReorderSheet
+        case delete
+    }
+
+    @ViewBuilder
+    private func cardContextMenuItems(for card: SharedCard) -> some View {
+        Button { handleCardAction(.toggleFavorite, for: card) } label: {
+            Label(card.isFavorite ? "取消收藏" : "收藏卡片", systemImage: card.isFavorite ? "star.slash" : "star")
+        }
+        Button { handleCardAction(.edit, for: card) } label: {
+            Label(card.isInitialScan ? "补全卡片信息" : "编辑", systemImage: "pencil")
+        }
+        if sortBy == .manual && syncCoordinator.cards.count > 1 {
+            Divider()
+            Button { handleCardAction(.moveTop, for: card) } label: {
+                Label("移至最前", systemImage: "arrow.up.to.line")
+            }
+            Button { handleCardAction(.moveUp, for: card) } label: {
+                Label("上移一位", systemImage: "arrow.up")
+            }
+            Button { handleCardAction(.moveDown, for: card) } label: {
+                Label("下移一位", systemImage: "arrow.down")
+            }
+            Button { handleCardAction(.openReorderSheet, for: card) } label: {
+                Label("批量拖拽排序…", systemImage: "list.number")
+            }
+        }
+        if card.cardCategory != "debit" {
+            Divider()
+            Button { handleCardAction(.annualQualified, for: card) } label: {
+                Label("确认本周期年费已达标", systemImage: "checkmark.seal.fill")
+            }
+            Button { handleCardAction(.annualUnqualified, for: card) } label: {
+                Label("标记年费未达标", systemImage: "exclamationmark.triangle.fill")
+            }
+        }
+        Divider()
+        Button(role: .destructive) { handleCardAction(.delete, for: card) } label: {
+            Label("删除", systemImage: "trash")
+        }
+    }
+
+    private func handleCardAction(_ action: CardQuickAction, for card: SharedCard) {
+        switch action {
+        case .toggleFavorite: toggleFavorite(card)
+        case .edit: cardToEdit = card
+        case .annualQualified: updateAnnualFeeStatus(card, status: "1")
+        case .annualUnqualified: updateAnnualFeeStatus(card, status: "2")
+        case .moveUp: moveCardManually(card, direction: -1)
+        case .moveDown: moveCardManually(card, direction: 1)
+        case .moveTop: moveCardManuallyToTop(card)
+        case .openReorderSheet: showManualReorderSheet = true
+        case .delete: deleteCard(card)
         }
     }
 
@@ -516,35 +890,51 @@ struct HomeView: View {
         VStack(spacing: 24) {
             ZStack {
                 Circle()
-                    .fill(Color.blue.opacity(0.1))
+                    .fill(currentSkin.accentColor.opacity(0.1))
                     .frame(width: 100, height: 100)
                 Image(systemName: "creditcard.fill")
                     .font(.system(size: 44))
                     .foregroundStyle(
-                        LinearGradient(colors: [.blue.opacity(0.7), .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        LinearGradient(colors: [currentSkin.accentColor.opacity(0.7), currentSkin.accentColor], startPoint: .topLeading, endPoint: .bottomTrailing)
                     )
             }
             VStack(spacing: 8) {
                 Text("还没有银行卡")
                     .font(.system(.title3, weight: .semibold))
-                Text("点击右下角按钮添加第一张卡片")
+                Text("点击右下角按钮扫描或添加第一张卡片")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button {
-                newCardCategory = "credit"
-                isAddingNewCard = true
-            } label: {
-                Label("添加信用卡", systemImage: "plus.circle.fill")
-                    .font(.system(.callout, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(
-                        LinearGradient(colors: [.blue.opacity(0.7), .blue], startPoint: .leading, endPoint: .trailing),
-                        in: Capsule()
-                    )
+            HStack(spacing: 12) {
+                Button {
+                    newCardCategory = "credit"
+                    startAddInScanStep = true
+                    isAddingNewCard = true
+                } label: {
+                    Label("扫描识卡", systemImage: "camera.viewfinder")
+                        .font(.system(.callout, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(
+                            LinearGradient(colors: [currentSkin.accentColor.opacity(0.75), currentSkin.accentColor], startPoint: .leading, endPoint: .trailing),
+                            in: Capsule()
+                        )
+                }
+
+                Button {
+                    newCardCategory = "credit"
+                    startAddInScanStep = false
+                    isAddingNewCard = true
+                } label: {
+                    Label("手动添加", systemImage: "plus.circle.fill")
+                        .font(.system(.callout, weight: .semibold))
+                        .foregroundColor(currentSkin.accentColor)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(currentSkin.accentColor.opacity(0.12), in: Capsule())
+                }
             }
         }
         .padding()
@@ -553,8 +943,28 @@ struct HomeView: View {
     // MARK: - FAB 按钮
     private var addFAB: some View {
         Menu {
-            Button { newCardCategory = "credit"; isAddingNewCard = true } label: { Label("新增信用卡", systemImage: "creditcard.fill") }
-            Button { newCardCategory = "debit"; isAddingNewCard = true } label: { Label("新增储蓄卡", systemImage: "banknote.fill") }
+            Button {
+                newCardCategory = "credit"
+                startAddInScanStep = true
+                isAddingNewCard = true
+            } label: {
+                Label("扫描银行卡（支持初始扫描快存）", systemImage: "camera.viewfinder")
+            }
+            Divider()
+            Button {
+                newCardCategory = "credit"
+                startAddInScanStep = false
+                isAddingNewCard = true
+            } label: {
+                Label("新增信用卡", systemImage: "creditcard.fill")
+            }
+            Button {
+                newCardCategory = "debit"
+                startAddInScanStep = false
+                isAddingNewCard = true
+            } label: {
+                Label("新增储蓄卡", systemImage: "banknote.fill")
+            }
         } label: {
             ZStack {
                 Circle()
@@ -585,7 +995,6 @@ struct HomeView: View {
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             HStack(spacing: 12) {
-                // 同步状态指示器
                 Button {
                     if syncCoordinator.isSynchronizing {
                         showSyncHistory = true
@@ -610,28 +1019,46 @@ struct HomeView: View {
                     .frame(width: 22, height: 22)
                 }
                 .accessibilityLabel(syncAccessibilityLabel)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { isCompactList.toggle() }
+
+                // 展示模式选择（本机偏好：卡包堆叠 / 平铺卡面 / 紧凑列表）
+                Menu {
+                    ForEach(WalletDisplayMode.allCases) { mode in
+                        Button {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.85)) {
+                                updateDisplayMode(mode)
+                            }
+                        } label: {
+                            HStack {
+                                Label(LocalizedStringKey(mode.displayName), systemImage: mode.icon)
+                                if displayMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
                 } label: {
-                    Image(systemName: isCompactList ? "rectangle.grid.1x2" : "list.bullet")
+                    Image(systemName: displayMode.icon)
                         .font(.system(size: 15))
                 }
-                .accessibilityLabel(isCompactList ? "切换卡面视图" : "切换紧凑列表")
+                .accessibilityLabel("切换卡片展示样式")
+
                 Button { onlyFavorites.toggle() } label: {
                     Image(systemName: onlyFavorites ? "star.fill" : "star").font(.system(size: 16))
                 }
                 .accessibilityLabel(onlyFavorites ? "显示全部卡片" : "只看收藏")
                 .accessibilityValue(onlyFavorites ? "已开启" : "已关闭")
-                // 筛选排序
+
                 Button { showFilterSheet = true } label: {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .font(.system(size: 16))
                 }
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         if isSelectionMode {
                             exitSelectionMode()
                         } else {
+                            expandedStackCardID = nil
                             isSelectionMode = true
                         }
                     }
@@ -669,6 +1096,39 @@ struct HomeView: View {
     // MARK: - Helpers
     private func sortCards(_ cards: [SharedCard]) -> [SharedCard] {
         WalletCardRules.sorted(cards, key: sortBy.contractKey, today: calendarDay)
+    }
+
+    private func moveCardManually(_ card: SharedCard, direction: Int) {
+        let ordered = WalletCardRules.sorted(syncCoordinator.cards, key: "manual", today: calendarDay)
+        guard let index = ordered.firstIndex(where: { $0.id == card.id }) else { return }
+        let target = index + direction
+        guard ordered.indices.contains(target) else { return }
+        var ids = ordered.map(\.id)
+        ids.swapAt(index, target)
+        applyManualCardOrder(ids)
+    }
+
+    private func moveCardManuallyToTop(_ card: SharedCard) {
+        let ordered = WalletCardRules.sorted(syncCoordinator.cards, key: "manual", today: calendarDay)
+        var ids = ordered.map(\.id)
+        guard let index = ids.firstIndex(of: card.id), index > 0 else { return }
+        ids.remove(at: index)
+        ids.insert(card.id, at: 0)
+        applyManualCardOrder(ids)
+    }
+
+    private func applyManualCardOrder(_ orderedIDs: [String]) {
+        let rankByID = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { ($0.element, $0.offset) })
+        let now = DataMigrationManager.currentTimestampMilliseconds()
+        syncCoordinator.enqueueEdit { latest in
+            latest.map { item in
+                guard let nextOrder = rankByID[item.id], item.sortOrder != nextOrder else { return item }
+                var updated = item
+                updated.sortOrder = nextOrder
+                updated.lastModifyTime = now
+                return updated
+            }
+        }
     }
 
     private func deleteCard(_ card: SharedCard) {
@@ -722,31 +1182,49 @@ struct HomeView: View {
         guard !selectedCardIDs.isEmpty else { return }
         let ids = selectedCardIDs
         syncCoordinator.enqueueEdit { latest in
-        var allCards = latest
-        let now = DataMigrationManager.currentTimestampMilliseconds()
+            var allCards = latest
+            let now = DataMigrationManager.currentTimestampMilliseconds()
 
-        for index in allCards.indices where ids.contains(allCards[index].id) {
-            if let category = request.cardCategory {
-                allCards[index].cardCategory = category == "debit" ? "debit" : "credit"
-            }
-            if allCards[index].cardCategory != "debit" {
-                if let status = request.status {
-                    allCards[index] = WalletCardRules.settingAnnualStatus(status, for: allCards[index])
+            for index in allCards.indices where ids.contains(allCards[index].id) {
+                if let category = request.cardCategory {
+                    allCards[index].cardCategory = category == "debit" ? "debit" : "credit"
                 }
-                if let annualFee = request.annualFee {
-                    allCards[index].annualFee = annualFee
+                if let country = request.country {
+                    allCards[index].country = country
                 }
-                if let nextDate = request.nextAnnualFeeDate, request.status != "3" {
-                    allCards[index].nextAnnualFeeCollectionTime = nextDate
+                if let bank = request.bank {
+                    allCards[index].bank = bank
                 }
+                if allCards[index].cardCategory != "debit" {
+                    if let status = request.status {
+                        allCards[index] = WalletCardRules.settingAnnualStatus(status, for: allCards[index])
+                    }
+                    if let annualFee = request.annualFee {
+                        allCards[index].annualFee = annualFee
+                    }
+                    if let nextDate = request.nextAnnualFeeDate, request.status != "3" {
+                        allCards[index].nextAnnualFeeCollectionTime = nextDate
+                    }
+                }
+                if let valid = request.valid {
+                    allCards[index].valid = valid
+                }
+                if allCards[index].isInitialScan && Self.hasCompleteRequiredFields(allCards[index]) {
+                    allCards[index].isInitialScan = false
+                }
+                allCards[index].lastModifyTime = now
             }
-            if let valid = request.valid {
-                allCards[index].valid = valid
-            }
-            allCards[index].lastModifyTime = now
+            return allCards
         }
-        return allCards
-        }
+    }
+
+    private static func hasCompleteRequiredFields(_ card: SharedCard) -> Bool {
+        let hasCountry = !card.country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasBank = !card.bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let digits = WalletCardRules.normalizedDigits(card.cardNumber)
+        let hasNumber = (13...20).contains(digits.count)
+        let hasValid = WalletCardRules.expiryMonthIndex(card.valid) != nil
+        return hasCountry && hasBank && hasNumber && hasValid
     }
 
     private func deleteSelectedCards() {
@@ -758,10 +1236,10 @@ struct HomeView: View {
     private func updateAnnualFeeStatus(_ card: SharedCard, status: String) {
         guard card.cardCategory != "debit" else { return }
         syncCoordinator.enqueueEdit { latest in
-        var allCards = latest
-        guard let index = allCards.firstIndex(where: { $0.id == card.id }) else { return allCards }
-        allCards[index] = WalletCardRules.settingAnnualStatus(status, for: allCards[index])
-        return allCards
+            var allCards = latest
+            guard let index = allCards.firstIndex(where: { $0.id == card.id }) else { return allCards }
+            allCards[index] = WalletCardRules.settingAnnualStatus(status, for: allCards[index])
+            return allCards
         }
     }
 
@@ -772,7 +1250,215 @@ struct HomeView: View {
     }
 }
 
+// MARK: - Apple Wallet 堆叠卡叠组件
+private struct WalletStackedDeckView: View {
+    let cards: [SharedCard]
+    let favoriteIDs: Set<String>
+    let onSelectCard: (SharedCard) -> Void
+    let onContextMenuAction: (HomeViewQuickActionBridge, SharedCard) -> Void
+    let canReorderManually: Bool
+
+    private let peekPitch: CGFloat = 62
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                ZStack(alignment: .topTrailing) {
+                    CreditCardView(
+                        card: card,
+                        allowsFlip: false,
+                        onTap: { onSelectCard(card) }
+                    )
+
+                    if favoriteIDs.contains(card.id) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.yellow)
+                            .padding(.top, 14)
+                            .padding(.trailing, 16)
+                            .accessibilityLabel("已收藏")
+                    }
+                }
+                .padding(.top, CGFloat(index) * peekPitch)
+                .zIndex(Double(index))
+                .contextMenu {
+                    Button { onContextMenuAction(.toggleFavorite, card) } label: {
+                        Label(card.isFavorite ? "取消收藏" : "收藏卡片", systemImage: card.isFavorite ? "star.slash" : "star")
+                    }
+                    Button { onContextMenuAction(.edit, card) } label: {
+                        Label(card.isInitialScan ? "补全卡片信息" : "编辑", systemImage: "pencil")
+                    }
+                    if canReorderManually {
+                        Divider()
+                        Button { onContextMenuAction(.moveTop, card) } label: {
+                            Label("移至最前", systemImage: "arrow.up.to.line")
+                        }
+                        Button { onContextMenuAction(.moveUp, card) } label: {
+                            Label("上移一位", systemImage: "arrow.up")
+                        }
+                        Button { onContextMenuAction(.moveDown, card) } label: {
+                            Label("下移一位", systemImage: "arrow.down")
+                        }
+                        Button { onContextMenuAction(.openReorderSheet, card) } label: {
+                            Label("批量拖拽排序…", systemImage: "list.number")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) { onContextMenuAction(.delete, card) } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum HomeViewQuickActionBridge {
+    case toggleFavorite, edit, moveUp, moveDown, moveTop, openReorderSheet, delete
+}
+
+private extension HomeView {
+    func handleCardAction(_ bridge: HomeViewQuickActionBridge, for card: SharedCard) {
+        switch bridge {
+        case .toggleFavorite: handleCardAction(CardQuickAction.toggleFavorite, for: card)
+        case .edit: handleCardAction(CardQuickAction.edit, for: card)
+        case .moveUp: handleCardAction(CardQuickAction.moveUp, for: card)
+        case .moveDown: handleCardAction(CardQuickAction.moveDown, for: card)
+        case .moveTop: handleCardAction(CardQuickAction.moveTop, for: card)
+        case .openReorderSheet: handleCardAction(CardQuickAction.openReorderSheet, for: card)
+        case .delete: handleCardAction(CardQuickAction.delete, for: card)
+        }
+    }
+}
+
+/// 展开主卡后底部收拢的精简卡托（Apple Wallet 底部抽屉样式）
+private struct WalletCollapsedTrayView: View {
+    let cards: [SharedCard]
+    let onSelect: (SharedCard) -> Void
+    let onCollapseAll: () -> Void
+
+    private let trayPitch: CGFloat = 24
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                let brand = CardBrand.detect(from: card.cardNumber, level: card.level)
+                HStack(spacing: 8) {
+                    WalletBankLogo(bank: card.bank, country: card.country, onCard: true, width: 22, height: 18)
+                        .accessibilityHidden(true)
+                    Text(card.displayBankTitle)
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if let alias = card.alias, !alias.isEmpty {
+                        Text(alias)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    CardBrandIcon(brand: brand, size: 20, isForCardFace: true)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 26)
+                .frame(maxWidth: .infinity)
+                .background(
+                    LinearGradient(
+                        colors: CreditCardPalette.cardGradient(for: brand),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white.opacity(0.24), lineWidth: 0.8)
+                )
+                .shadow(color: Color.black.opacity(0.25), radius: 6, x: 0, y: -2)
+                .scaleEffect(1.0 - CGFloat(cards.count - 1 - index) * 0.018)
+                .padding(.top, CGFloat(index) * trayPitch)
+                .onTapGesture {
+                    onSelect(card)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.35) {
+            onCollapseAll()
+        }
+    }
+}
+
+// MARK: - 手动拖拽排序 Sheet
+private struct ManualCardReorderSheet: View {
+    @State private var workingCards: [SharedCard]
+    let onCommit: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(cards: [SharedCard], onCommit: @escaping ([String]) -> Void) {
+        _workingCards = State(initialValue: cards)
+        self.onCommit = onCommit
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(workingCards) { card in
+                        HStack(spacing: 12) {
+                            WalletBankLogo(bank: card.bank, country: card.country, width: 30, height: 24)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(card.displayBankTitle)
+                                        .font(.system(.subheadline, weight: .semibold))
+                                    if card.isInitialScan {
+                                        Text("初始扫描")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(.orange)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                    }
+                                }
+                                let digits = WalletCardRules.normalizedDigits(card.cardNumber)
+                                Text(digits.isEmpty ? (card.alias ?? String(localized: "待补全卡号")) : "\(card.alias.map { "\($0) · " } ?? "")•••• \(String(digits.suffix(4)))")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .onMove { source, destination in
+                        workingCards.move(fromOffsets: source, toOffset: destination)
+                    }
+                } header: {
+                    Text("按住右侧手柄上下拖动以调整默认卡包顺序")
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("调整卡片顺序")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存顺序") {
+                        onCommit(workingCards.map(\.id))
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
 private struct IOSBatchUpdateRequest {
+    var country: String?
+    var bank: String?
     var status: String?
     var annualFee: Double?
     var nextAnnualFeeDate: Double?
@@ -782,9 +1468,14 @@ private struct IOSBatchUpdateRequest {
 
 private struct IOSBatchEditView: View {
     let selectedCount: Int
+    let existingCards: [SharedCard]
     let onApply: (IOSBatchUpdateRequest) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    @State private var updateCountry = false
+    @State private var country = "中国"
+    @State private var updateBank = false
+    @State private var bank = ""
     @State private var updateCategory = false
     @State private var category = "credit"
     @State private var updateStatus = false
@@ -800,9 +1491,20 @@ private struct IOSBatchEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("仅开启的字段会被更新，其他信息保持原值。")
+                    Text("仅开启的字段会被更新，其他信息保持原值。初始扫描卡片在四个必填项补齐后将自动解除初始扫描标记。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+
+                Section("基础信息（适用于初始扫描批量补全）") {
+                    Toggle("更新发卡国家", isOn: $updateCountry)
+                    if updateCountry {
+                        TextField("发卡国家/地区", text: $country)
+                    }
+                    Toggle("更新发卡行", isOn: $updateBank)
+                    if updateBank {
+                        TextField("发卡银行名称", text: $bank)
+                    }
                 }
 
                 Section("卡片类别") {
@@ -854,8 +1556,12 @@ private struct IOSBatchEditView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("应用") {
+                        let trimmedCountry = country.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let trimmedBank = bank.trimmingCharacters(in: .whitespacesAndNewlines)
                         onApply(
                             IOSBatchUpdateRequest(
+                                country: updateCountry && !trimmedCountry.isEmpty ? trimmedCountry : nil,
+                                bank: updateBank && !trimmedBank.isEmpty ? trimmedBank : nil,
                                 status: updateStatus ? status : nil,
                                 annualFee: updateAnnualFee ? annualFee : nil,
                                 nextAnnualFeeDate: updateAnnualDate && !(updateStatus && status == "3") ? annualDate.timeIntervalSince1970 * 1000 : nil,
@@ -872,7 +1578,9 @@ private struct IOSBatchEditView: View {
     }
 
     private var hasChanges: Bool {
-        updateCategory || updateStatus || updateAnnualFee || updateAnnualDate || updateValid
+        let countryReady = updateCountry && !country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let bankReady = updateBank && !bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return countryReady || bankReady || updateCategory || updateStatus || updateAnnualFee || updateAnnualDate || updateValid
     }
 
     private var validText: String {
@@ -883,15 +1591,75 @@ private struct IOSBatchEditView: View {
     }
 }
 
-// MARK: - 筛选排序 Sheet
+// MARK: - 筛选排序与展示模式 Sheet
 struct FilterSortSheet: View {
     @Binding var groupBy: GroupOption
     @Binding var sortBy: SortOption
+    @Binding var displayMode: WalletDisplayMode
+    var onOpenManualReorder: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
+                Section("卡片展示样式（仅本机偏好）") {
+                    ForEach(WalletDisplayMode.allCases) { mode in
+                        Button {
+                            withAnimation { displayMode = mode }
+                        } label: {
+                            HStack {
+                                Image(systemName: mode.icon)
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 24)
+                                Text(LocalizedStringKey(mode.displayName))
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                if displayMode == mode {
+                                    Image(systemName: "checkmark")
+                                        .foregroundColor(.accentColor)
+                                        .font(.system(.body, weight: .semibold))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("排序方式") {
+                    ForEach(SortOption.allCases) { option in
+                        Button {
+                            withAnimation { sortBy = option }
+                        } label: {
+                            HStack {
+                                Image(systemName: option.icon)
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 24)
+                                Text(LocalizedStringKey(option.rawValue))
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                if sortBy == option {
+                                    Image(systemName: "checkmark")
+                                        .foregroundColor(.accentColor)
+                                        .font(.system(.body, weight: .semibold))
+                                }
+                            }
+                        }
+                    }
+
+                    if let onOpenManualReorder {
+                        Button {
+                            onOpenManualReorder()
+                        } label: {
+                            HStack {
+                                Image(systemName: "arrow.up.arrow.down.circle.fill")
+                                    .foregroundColor(.accentColor)
+                                    .frame(width: 24)
+                                Text("拖拽调整手动排序顺序…")
+                                    .fontWeight(.medium)
+                            }
+                        }
+                    }
+                }
+
                 Section("分组方式") {
                     ForEach(GroupOption.allCases) { option in
                         Button {
@@ -901,7 +1669,7 @@ struct FilterSortSheet: View {
                                 Image(systemName: option.icon)
                                     .foregroundColor(.accentColor)
                                     .frame(width: 24)
-                                Text(option.rawValue)
+                                Text(LocalizedStringKey(option.rawValue))
                                     .foregroundColor(.primary)
                                 Spacer()
                                 if groupBy == option {
@@ -913,29 +1681,8 @@ struct FilterSortSheet: View {
                         }
                     }
                 }
-                Section("排序方式") {
-                    ForEach(SortOption.allCases) { option in
-                        Button {
-                            withAnimation { sortBy = option }
-                        } label: {
-                            HStack {
-                                Image(systemName: option.icon)
-                                    .foregroundColor(.accentColor)
-                                    .frame(width: 24)
-                                Text(option.rawValue)
-                                    .foregroundColor(.primary)
-                                Spacer()
-                                if sortBy == option {
-                                    Image(systemName: "checkmark")
-                                        .foregroundColor(.accentColor)
-                                        .font(.system(.body, weight: .semibold))
-                                }
-                            }
-                        }
-                    }
-                }
             }
-            .navigationTitle("筛选与排序")
+            .navigationTitle("显示、筛选与排序")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -1021,7 +1768,7 @@ private struct CardReminderPage: View {
                             ReminderRow(
                                 icon: item.reminder.iconName,
                                 color: item.reminder.tintColor,
-                                title: item.card.bank,
+                                title: item.card.displayBankTitle,
                                 subtitle: item.card.alias ?? "未命名卡片",
                                 trailing: item.reminder.displayText
                             )
@@ -1040,7 +1787,7 @@ private struct CardReminderPage: View {
                                 ReminderRow(
                                     icon: item.result.iconName,
                                     color: item.result.tintColor,
-                                    title: item.card.bank,
+                                    title: item.card.displayBankTitle,
                                     subtitle: item.card.alias ?? "未命名卡片",
                                     trailing: item.result.displayText
                                 )
@@ -1068,7 +1815,7 @@ private struct CardReminderPage: View {
                             ReminderRow(
                                 icon: item.status.iconName,
                                 color: item.status.tintColor,
-                                title: item.card.bank,
+                                title: item.card.displayBankTitle,
                                 subtitle: item.card.valid ?? "--/--",
                                 trailing: item.status.displayText
                             )

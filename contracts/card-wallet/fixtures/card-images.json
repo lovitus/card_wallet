@@ -5,6 +5,16 @@
     "storedBytes": 2097152,
     "edge": 1600
   },
+  "scanLimits": {
+    "edge": 720,
+    "quality": 0.68,
+    "storedBytes": 262144,
+    "aspectRatio": 1.586
+  },
+  "sides": [
+    "front",
+    "back"
+  ],
   "appendCases": [
     {
       "existing": 0,

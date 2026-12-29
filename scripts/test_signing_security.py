@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,11 +27,11 @@ class SigningSecurityTests(unittest.TestCase):
     def stage(self, name, content):
         path = self.repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8")
         subprocess.run(["git", "add", "--", name], cwd=self.repo, check=True)
 
     def check(self):
-        return subprocess.run(["python3", str(ROOT / "check-signing-secrets.py")], cwd=self.repo, capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(ROOT / "check-signing-secrets.py")], cwd=self.repo, capture_output=True, text=True)
 
     def test_blocks_signing_files(self):
         self.stage("app/release.jks", "fake binary fixture")
@@ -76,7 +77,8 @@ class SigningSecurityTests(unittest.TestCase):
         rotate = load("rotate-android-signing")
         output = self.repo / "backup.txt"
         rotate.write_private(output, "fixture")
-        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        if os.name == "posix":
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
         with self.assertRaises(FileExistsError):
             rotate.write_private(output, "must not overwrite")
 

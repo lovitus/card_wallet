@@ -638,6 +638,7 @@ object SyncCoordinator {
             "权益" to card.equity,
             "备注" to card.remark,
             "收藏" to if (card.isFavorite) "已收藏" else "未设置",
+            "扫描状态" to if (card.isInitialScan) "初始扫描" else "未设置",
             "卡片图片" to imageCountText(card.cardImages.size)
         ).mapNotNull { (label, value) ->
             if (value.isBlank() || value == "未设置") return@mapNotNull null
@@ -675,6 +676,7 @@ object SyncCoordinator {
             Triple("权益", before.equity, after.equity),
             Triple("备注", before.remark, after.remark),
             Triple("收藏", if (before.isFavorite) "已收藏" else "未收藏", if (after.isFavorite) "已收藏" else "未收藏"),
+            Triple("扫描状态", if (before.isInitialScan) "初始扫描" else "已完善", if (after.isInitialScan) "初始扫描" else "已完善"),
             Triple("卡片图片", imageCountText(before.cardImages.size), imageCountText(after.cardImages.size))
         )
         return fields.mapNotNull { (label, oldValue, newValue) ->

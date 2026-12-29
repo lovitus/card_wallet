@@ -40,7 +40,7 @@ export const DEFAULT_CARD_DATA = {
   // 时间追踪
   lastTime: null,
   lastModifyTime: null,
-  
+
   // 附加信息
   equity: '',
   remark: '',
@@ -53,10 +53,12 @@ export const DEFAULT_CARD_DATA = {
  * @returns {Object} 完整的卡片数据
  */
 export function createNewCardData(partialData = {}) {
+  const now = nowCardTimestamp()
   return {
     ...DEFAULT_CARD_DATA,
     id: crypto.randomUUID(),
-    lastModifyTime: nowCardTimestamp(),
+    createdAt: now,
+    lastModifyTime: now,
     ...partialData
   }
 }

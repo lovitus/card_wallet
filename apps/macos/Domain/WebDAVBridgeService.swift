@@ -89,6 +89,26 @@ public final class WebDAVBridgeService: ObservableObject {
     private nonisolated static let progressUIUpdateInterval: TimeInterval = 0.25
     private nonisolated static let concurrentSnapshotWindowSeconds: TimeInterval = 15 * 60
     private nonisolated static let maxConcurrentDownloads = 2
+    private nonisolated static let formatterLock = NSLock()
+    private nonisolated static let snapshotLocalFilenameFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd-HH-mm-ss-SSS"
+        return df
+    }()
+    private nonisolated static let snapshotUTCFilenameFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        df.dateFormat = "yyyy-MM-dd'T'HH-mm-ss-SSS'Z'"
+        return df
+    }()
+    private nonisolated static let historyDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "yyyy-MM-dd"
+        return df
+    }()
 
     enum SnapshotReadFailure: Error, Sendable {
         case download(Error)
@@ -573,11 +593,10 @@ public final class WebDAVBridgeService: ObservableObject {
                 guard context.value != nil, let json = String(data: data, encoding: .utf8) else { return }
                 let cipherText = try CryptoManager.encryptSyncEnvelopeV4(plainText: json, password: secret)
                 guard context.value != nil else { return }
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.timeZone = TimeZone(secondsFromGMT: 0)
-                formatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss-SSS'Z'"
-                let filename = "\(formatter.string(from: Date()))---(\(CardSyncMergeEngine.activeCards(from: input.records).count))[SyncV4][Mac][自].json"
+                Self.formatterLock.lock()
+                let timestampPrefix = Self.snapshotUTCFilenameFormatter.string(from: Date())
+                Self.formatterLock.unlock()
+                let filename = "\(timestampPrefix)---(\(CardSyncMergeEngine.activeCards(from: input.records).count))[SyncV4][Mac][自].json"
                 preparedUpload = PreparedWebDAVUpload(
                     snapshotID: snapshot.snapshotId, filename: filename,
                     cipherText: cipherText, uploadSize: Int64(cipherText.utf8.count)
@@ -927,21 +946,12 @@ public final class WebDAVBridgeService: ObservableObject {
             return nil
         }
         let raw = String(prefix)
-        let localFormatter = DateFormatter()
-        localFormatter.locale = Locale(identifier: "en_US_POSIX")
-        localFormatter.dateFormat = "yyyy-MM-dd-HH-mm-ss-SSS"
-        if let date = localFormatter.date(from: raw) {
-            return date
+        formatterLock.lock()
+        let parsed = snapshotLocalFilenameFormatter.date(from: raw) ?? snapshotUTCFilenameFormatter.date(from: raw)
+        formatterLock.unlock()
+        if let parsed {
+            return parsed
         }
-
-        let utcFormatter = DateFormatter()
-        utcFormatter.locale = Locale(identifier: "en_US_POSIX")
-        utcFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-        utcFormatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss-SSS'Z'"
-        if let date = utcFormatter.date(from: raw) {
-            return date
-        }
-
         return SyncTimestamp.date(from: raw)
     }
 
@@ -990,6 +1000,7 @@ public final class WebDAVBridgeService: ObservableObject {
             ("权益", displayValue(card.equity)),
             ("备注", displayValue(card.remark)),
             ("收藏", card.isFavorite ? "已收藏" : "未设置"),
+            ("扫描状态", card.isInitialScan ? "初始扫描" : "未设置"),
             ("卡片图片", card.cardImages.isEmpty ? "未设置" : "\(card.cardImages.count) 张")
         ]
 
@@ -1025,8 +1036,9 @@ public final class WebDAVBridgeService: ObservableObject {
         appendFieldChange(&fields, label: "权益", oldValue: before.equity, newValue: after.equity)
         appendFieldChange(&fields, label: "备注", oldValue: before.remark, newValue: after.remark)
         appendFieldChange(&fields, label: "收藏", oldValue: before.isFavorite ? "已收藏" : "未收藏", newValue: after.isFavorite ? "已收藏" : "未收藏")
+        appendFieldChange(&fields, label: "扫描状态", oldValue: before.isInitialScan ? "初始扫描" : "正常", newValue: after.isInitialScan ? "初始扫描" : "正常")
         appendFieldChange(&fields, label: "卡片图片", oldValue: before.cardImages.isEmpty ? "未设置" : "\(before.cardImages.count) 张", newValue: after.cardImages.isEmpty ? "未设置" : "\(after.cardImages.count) 张")
-        return Array(fields.prefix(21))
+        return Array(fields.prefix(24))
     }
 
     private nonisolated static func appendFieldChange(_ fields: inout [SyncFieldChangeDetail], label: String, oldValue: String?, newValue: String?) {
@@ -1088,10 +1100,9 @@ public final class WebDAVBridgeService: ObservableObject {
               let date = DataMigrationManager.date(fromTimestamp: timestamp) else {
             return "未设置"
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return historyDateFormatter.string(from: date)
     }
 
     private func startSyncTiming() {

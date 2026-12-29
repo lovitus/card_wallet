@@ -94,6 +94,15 @@ a {
   }
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .wallet-list-controls {
   display: flex;
   flex: 0 0 auto;
@@ -103,7 +112,14 @@ a {
   gap: 8px 16px;
   padding: 4px 0 10px;
 }
-.wallet-favorites-filter {
+.wallet-list-filter-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.wallet-favorites-filter,
+.wallet-initial-scan-filter {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -115,7 +131,9 @@ a {
   font-size: 12px;
 }
 .wallet-favorites-filter.is-active { border-color: var(--el-color-primary); }
+.wallet-initial-scan-filter.is-active { border-color: var(--el-color-warning); }
 .wallet-favorite-count { font-variant-numeric: tabular-nums; color: var(--el-color-primary); }
+.wallet-initial-scan-count { font-variant-numeric: tabular-nums; color: var(--el-color-warning); font-weight: 600; }
 .wallet-table-sort {
   display: flex;
   align-items: center;

@@ -2,10 +2,14 @@
 import {describe,it,expect,vi} from 'vitest'
 import images from '../../../../contracts/card-wallet/fixtures/card-images.json'
 import annual from '../../../../contracts/card-wallet/fixtures/annual-fees.json'
-import {IMAGE_LIMITS,canAppendImages,validateImageInput} from './cardImageImport'
-import {settingAnnualStatus} from './cardReminderRules'
+import { IMAGE_LIMITS, SCAN_IMAGE_LIMITS, CARD_IMAGE_SIDES, canAppendImages, validateImageInput } from './cardImageImport'
+import { settingAnnualStatus } from './cardReminderRules'
 describe('shared attachment and annual-fee contracts',()=>{
- it('uses the common image limits',()=>expect(IMAGE_LIMITS).toEqual(images.limits))
+ it('uses the common image limits and scan presets',()=>{
+   expect(IMAGE_LIMITS).toEqual(images.limits)
+   expect(SCAN_IMAGE_LIMITS).toEqual(images.scanLimits)
+   expect(CARD_IMAGE_SIDES).toEqual(images.sides)
+ })
  for (const c of images.appendCases) it(`image count ${c.existing}+${c.incoming}`,()=>expect(canAppendImages(c.existing,c.incoming)).toBe(c.expected))
  for (const c of annual) it(c.id,()=>{
    const source={...c, id:c.id, cardImages:[{id:'existing',data:'preserved',futureField:42}]}

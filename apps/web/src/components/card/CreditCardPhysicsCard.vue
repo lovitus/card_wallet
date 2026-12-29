@@ -11,11 +11,24 @@
       :class="{ 'is-flipped': isFlipped, 'is-hovering': isHovering }"
       :style="cardStyle"
     >
-      <!-- 正面：高端私银金属质感卡面 -->
-      <div class="physics-card-face physics-card-front" :class="themeClass">
+      <!-- 正面：Apple Card / 私银金属质感卡面（支持展示用户裁剪正面图） -->
+      <div
+        class="physics-card-face physics-card-front"
+        :class="[themeClass, { 'has-custom-front': Boolean(frontImageSrc), 'is-clean-photo': Boolean(frontImageSrc) && showCleanFrontPhoto }]"
+      >
+        <img
+          v-if="frontImageSrc"
+          :src="frontImageSrc"
+          :alt="t('卡片正面', 'Card front')"
+          class="card-custom-face-img"
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+        />
         <!-- 微妙顶部材质纹理与光晕层 -->
         <div class="card-ambient-glow" aria-hidden="true"></div>
         <div class="card-mesh-grain" aria-hidden="true"></div>
+        <div class="card-specular-rim" aria-hidden="true"></div>
 
         <!-- 顶部：发卡行标识 + 国家/类型 + 卡组织（右侧为外层收藏星标留出安全区） -->
         <div class="card-header">
@@ -24,16 +37,28 @@
               <WalletBrandMark :bank="card.bank" :country="card.country" on-card class="bank-logo-mark" />
             </div>
             <div class="bank-text-col">
-              <div class="bank-name" :title="card.bank || ''">{{ card.bank || '未设置银行' }}</div>
+              <div class="bank-name" :title="card.bank || ''">
+                {{ card.bank || (card.isInitialScan ? t('待补全发卡行', 'Issuer Pending') : t('未设置银行', 'No Bank Set')) }}
+              </div>
               <div class="bank-meta-line">
-                <span>{{ card.country || '中国' }}</span>
+                <span>{{ card.country || (card.isInitialScan ? t('待补全地区', 'Region Pending') : '中国') }}</span>
                 <span class="meta-dot">·</span>
-                <span class="category-text">{{ isDebitCard ? '储蓄卡' : '信用卡' }}</span>
+                <span class="category-text">{{ isDebitCard ? t('储蓄卡', 'Debit') : t('信用卡', 'Credit') }}</span>
+                <span v-if="card.isInitialScan" class="initial-scan-face-pill">{{ t('初始扫描', 'Initial Scan') }}</span>
               </div>
             </div>
           </div>
 
           <div class="network-zone">
+            <button
+              v-if="frontImageSrc"
+              type="button"
+              class="face-mini-toggle"
+              :title="showCleanFrontPhoto ? t('显示卡面文字', 'Show Card Info') : t('查看纯净卡图', 'View Pure Card Photo')"
+              @click.stop="showCleanFrontPhoto = !showCleanFrontPhoto"
+            >
+              {{ showCleanFrontPhoto ? t('信息', 'Info') : t('原图', 'Photo') }}
+            </button>
             <WalletBrandMark :network="cardOrganization" on-card class="network-logo-mark" />
           </div>
         </div>
@@ -119,8 +144,8 @@
 
           <div class="card-meta-right">
             <div class="meta-cell">
-              <span class="footer-label">有效期</span>
-              <span class="meta-mono">{{ formatValid(card.valid) }}</span>
+              <span class="footer-label">{{ t('有效期', 'VALID') }}</span>
+              <span class="meta-mono">{{ formatValidDate(card.valid) || 'MM/YY' }}</span>
             </div>
             <div class="meta-cell">
               <span class="footer-label">CVV</span>
@@ -133,6 +158,15 @@
                 {{ cvvVisible ? (card.cvv || '—') : '•••' }}
               </button>
             </div>
+            <button
+              type="button"
+              class="front-flip-trigger"
+              :aria-label="t('翻转查看背面', 'Flip to back')"
+              :title="t('翻转查看背面', 'Flip to back')"
+              @click.stop="flipCard"
+            >
+              <el-icon><Refresh /></el-icon>
+            </button>
           </div>
         </div>
 
@@ -140,25 +174,45 @@
         <div class="shine-overlay" aria-hidden="true"></div>
       </div>
 
-      <!-- 背面：精致账目与年费信息面板 -->
-      <div class="physics-card-face physics-card-back">
+      <!-- 背面：精致账目与年费信息面板 / 用户裁剪卡片背面图切换 -->
+      <div class="physics-card-face physics-card-back" :class="{ 'showing-back-photo': Boolean(backImageSrc) && showBackPhoto }">
+        <img
+          v-if="backImageSrc && showBackPhoto"
+          :src="backImageSrc"
+          :alt="t('卡片背面', 'Card back')"
+          class="card-custom-face-img is-back-img"
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+        />
+        <div v-else class="apple-card-magstripe" aria-hidden="true"></div>
         <div class="back-header">
           <div class="back-title-group">
-            <span class="back-bank-sub">{{ card.bank || '银行卡' }}</span>
+            <span class="back-bank-sub">{{ card.bank || t('银行卡', 'Card') }}</span>
             <span class="back-title-sep">·</span>
-            <span class="title">{{ isDebitCard ? '储蓄卡信息' : '账单与年费' }}</span>
+            <span class="title">{{ backImageSrc && showBackPhoto ? t('实体卡背面', 'Back Photo') : (isDebitCard ? t('储蓄卡信息', 'Debit Info') : t('账单与年费', 'Billing & Fee')) }}</span>
           </div>
-          <button
-            type="button"
-            class="back-flip-btn"
-            aria-label="翻回正面"
-            @click.stop="flipCard"
-          >
-            <el-icon><Refresh /></el-icon>
-          </button>
+          <div class="back-header-controls">
+            <button
+              v-if="backImageSrc"
+              type="button"
+              class="face-mini-toggle"
+              @click.stop="showBackPhoto = !showBackPhoto"
+            >
+              {{ showBackPhoto ? t('账单详情', 'Details') : t('背面卡图', 'Back Photo') }}
+            </button>
+            <button
+              type="button"
+              class="back-flip-btn"
+              :aria-label="t('翻回正面', 'Flip to front')"
+              @click.stop="flipCard"
+            >
+              <el-icon><Refresh /></el-icon>
+            </button>
+          </div>
         </div>
 
-        <div class="back-content">
+        <div v-show="!(backImageSrc && showBackPhoto)" class="back-content">
           <!-- 账单与还款信息 -->
           <div v-if="!isDebitCard" class="info-grid">
             <div class="info-item">
@@ -254,7 +308,9 @@
 import WalletBrandMark from '../common/WalletBrandMark.vue'
 import { ref, computed, inject, onUnmounted } from 'vue'
 import { cardOrganization as detectOrganization } from '@/utils/cardBrand'
-import { calculateCurrentInterestFreeDays, getDaysFromNow } from '@/utils/dateCalculator'
+import { calculateCurrentInterestFreeDays, formatValidDate, getDaysFromNow } from '@/utils/dateCalculator'
+import { findCardImageBySide } from '@/utils/cardImageDisplay'
+import { useLocale } from '@/composables/useLocale'
 import { View, Hide, Refresh, Star, Notebook, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { formatCardTimestamp } from '@/utils/cardTimestamp'
@@ -274,11 +330,17 @@ const emit = defineEmits([
   'cvv-visibility'
 ])
 
+const { t } = inject('locale', null) || useLocale()
+
 // 状态控制
 const isFlipped = ref(false)
 const cardNumberVisible = ref(false)
 const cvvVisible = ref(false)
+const showCleanFrontPhoto = ref(false)
+const showBackPhoto = ref(true)
 const isDebitCard = computed(() => props.card.cardCategory === 'debit')
+const frontImageSrc = computed(() => findCardImageBySide(props.card.cardImages, 'front')?.src || '')
+const backImageSrc = computed(() => findCardImageBySide(props.card.cardImages, 'back')?.src || '')
 
 // 悬浮交互与微光跟踪
 const cardContainerRef = ref(null)
@@ -507,15 +569,6 @@ const formatLimit = (limit) => {
   return isNaN(num) ? limit : num.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-const formatValid = (valid) => {
-  if (!valid) return 'MM/YY'
-  const parts = valid.split('-')
-  if (parts.length === 2) {
-    return `${parts[1]}/${parts[0].slice(2)}`
-  }
-  return valid
-}
-
 const day = inject('calendarDay', ref(Date.now()))
 const annualFeeDaysInfo = computed(() => {
   day.value
@@ -675,6 +728,104 @@ const calculateInterestFree = () => {
   z-index: 1;
 }
 
+.card-specular-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.card-custom-face-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.physics-card-front.has-custom-front {
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(10, 15, 28, 0.56) 0%, rgba(10, 15, 28, 0.26) 48%, rgba(10, 15, 28, 0.68) 100%);
+    z-index: 1;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
+  }
+
+  &.is-clean-photo {
+    &::before {
+      opacity: 0.14;
+    }
+
+    .card-body,
+    .card-footer,
+    .bank-identity {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+}
+
+.initial-scan-face-pill {
+  margin-left: 4px;
+  padding: 0 6px;
+  line-height: 15px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.face-mini-toggle {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.48);
+  color: #f8fafc;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 8px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+
+  &:hover {
+    background: rgba(15, 23, 42, 0.75);
+    border-color: rgba(255, 255, 255, 0.42);
+  }
+}
+
+.front-flip-trigger {
+  appearance: none;
+  width: 24px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(241, 245, 249, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.2s ease, color 0.2s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+  }
+}
+
 .shine-overlay {
   position: absolute;
   top: -65%;
@@ -761,6 +912,7 @@ const calculateInterestFree = () => {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -1045,6 +1197,39 @@ const calculateInterestFree = () => {
   z-index: 1;
   pointer-events: none;
   color: #e2e8f0;
+
+  &.showing-back-photo {
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(10, 15, 28, 0.64) 0%, transparent 28%, transparent 72%, rgba(10, 15, 28, 0.72) 100%);
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .back-header,
+    .back-footer {
+      position: relative;
+      z-index: 3;
+    }
+  }
+}
+
+.apple-card-magstripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.22), rgba(255, 255, 255, 0.14), rgba(125, 211, 252, 0.22));
+  pointer-events: none;
+}
+
+.back-header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .back-header {

@@ -20,7 +20,7 @@ class SigningScanScopeTests(unittest.TestCase):
     def stage(self, name, content):
         path = self.repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(content, encoding='utf-8')
         subprocess.run(['git', 'add', '--', name], cwd=self.repo, check=True)
 
     def check_nested(self):

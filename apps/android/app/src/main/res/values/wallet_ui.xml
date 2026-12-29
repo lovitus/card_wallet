@@ -216,4 +216,42 @@
   <string name="wallet_language_system">Follow system</string>
   <string name="wallet_language_zh">简体中文</string>
   <string name="wallet_language_en">English</string>
+
+  <!-- Wallet stack display preference, initial scan, manual reorder & cropper -->
+  <string name="wallet_display_style_title">Card layout</string>
+  <string name="wallet_display_stack">Wallet stack</string>
+  <string name="wallet_display_expanded">Full cards</string>
+  <string name="wallet_display_list">Compact list</string>
+  <string name="wallet_initial_scan_badge">Initial scan</string>
+  <string name="wallet_initial_scan_filter">Initial scan %1$d</string>
+  <string name="wallet_initial_scan_pending_bank">Pending bank</string>
+  <string name="wallet_initial_scan_banner_title">Initial scan saved</string>
+  <string name="wallet_initial_scan_banner_body">Complete issuing bank, country/region, or expiry date whenever you are ready.</string>
+  <string name="wallet_initial_scan_complete_btn">Complete details</string>
+  <string name="wallet_quick_save_initial_scan">Quick save (Initial scan)</string>
+  <string name="wallet_keep_initial_scan_save">Save &amp; keep as Initial scan</string>
+  <string name="wallet_initial_scan_saved_toast">Saved as Initial scan</string>
+  <string name="wallet_card_face_front">Front</string>
+  <string name="wallet_card_face_back">Back</string>
+  <string name="wallet_card_flip_to_back">Show back</string>
+  <string name="wallet_card_flip_to_front">Show front</string>
+  <string name="wallet_card_open_details">Details</string>
+  <string name="wallet_reorder_enter">Adjust manual card order</string>
+  <string name="wallet_reorder_exit">Done reordering</string>
+  <string name="wallet_reorder_bar_title">Manual order · Tap arrows to move</string>
+  <string name="wallet_reorder_move_up">Move card up</string>
+  <string name="wallet_reorder_move_down">Move card down</string>
+  <string name="wallet_reorder_saved_toast">Manual card order saved</string>
+  <string name="wallet_duplicate_warn_title">Duplicate card number detected</string>
+  <string name="wallet_duplicate_warn_body">Already exists on: %1$s. You can still save if this is a supplementary or multi-currency card.</string>
+  <string name="crop_dialog_title">Crop card face (1.586:1)</string>
+  <string name="crop_rotate_90">Rotate 90°</string>
+  <string name="crop_reset">Reset view</string>
+  <string name="crop_gesture_hint">Pinch to zoom · Drag to align card inside frame</string>
+  <string name="crop_assign_front">Card front</string>
+  <string name="crop_assign_back">Card back</string>
+  <string name="crop_save_as_front">Crop &amp; set as Front</string>
+  <string name="crop_save_as_back">Crop &amp; set as Back</string>
+  <string name="crop_action_btn">Crop</string>
+  <string name="wallet_detail_added_time">Added</string>
 </resources>

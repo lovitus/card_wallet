@@ -50,6 +50,31 @@ enum WalletSkin: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// 移动端首页卡片展示模式（仅本机偏好，不进入 SyncV4 云端同步字段，不改动 lastModifyTime）。
+enum WalletDisplayMode: String, CaseIterable, Identifiable, Sendable {
+    case walletStack = "walletStack"
+    case cardGrid = "cardGrid"
+    case compactList = "compactList"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .walletStack: return "卡包堆叠"
+        case .cardGrid: return "平铺卡面"
+        case .compactList: return "紧凑列表"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .walletStack: return "rectangle.stack.fill"
+        case .cardGrid: return "rectangle.grid.1x2.fill"
+        case .compactList: return "list.bullet"
+        }
+    }
+}
+
 /// Local display preferences. They never change card records, timestamps or SyncV4.
 enum LocalCardPreferences {
     static let favoritesKey = "wallet_favorite_card_ids_v1"
@@ -59,7 +84,24 @@ enum LocalCardPreferences {
     static let reminderAnnualKey = "wallet_reminder_annual_v1"
     static let reminderExpiryKey = "wallet_reminder_expiry_v1"
     static let compactListKey = "wallet_compact_list_v1"
+    static let displayModeKey = "wallet_display_mode_v2"
     static let walletSkinKey = "wallet_skin_v1"
+
+    static func displayMode(defaults: UserDefaults = .standard) -> WalletDisplayMode {
+        if let raw = defaults.string(forKey: displayModeKey),
+           let mode = WalletDisplayMode(rawValue: raw) {
+            return mode
+        }
+        if defaults.object(forKey: compactListKey) != nil {
+            return defaults.bool(forKey: compactListKey) ? .compactList : .cardGrid
+        }
+        return .walletStack
+    }
+
+    static func setDisplayMode(_ mode: WalletDisplayMode, defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: displayModeKey)
+        defaults.set(mode == .compactList, forKey: compactListKey)
+    }
 
     static func startupReminderPopupEnabled(defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: startupReminderPopupKey)

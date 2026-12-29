@@ -32,9 +32,9 @@ struct ContentView: View {
     @State private var selection: NavigationSection? = .allCards
     @State private var searchText = ""
     
-    // 分组和排序状态管理
+    // 分组和排序状态管理（默认使用用户手动排序）
     @AppStorage("wallet_card_group") private var groupBy: GroupOption = .none
-    @AppStorage("wallet_card_sort") private var sortBy: SortOption = .limitDesc
+    @AppStorage("wallet_card_sort") private var sortBy: SortOption = .manual
     @State private var cardCategoryFilter: CardCategoryFilter = .all
     @State private var selectedBank = ""
     @State private var searchFocusRequest = 0
@@ -105,6 +105,22 @@ struct ContentView: View {
                                 },
                                 onBatchDelete: { ids in
                                     deleteCards(cardIDs: ids)
+                                },
+                                onQuickSaveScan: { scannedCard in
+                                    syncCoordinator.enqueueEdit { latest in
+                                        CardEditing.applySubmission(scannedCard, previous: nil, to: latest)
+                                    }
+                                    selectedCardID = scannedCard.id
+                                },
+                                onReorder: { sourceID, targetID in
+                                    syncCoordinator.enqueueEdit { latest in
+                                        CardEditing.applyingManualReorder(moving: sourceID, to: targetID, in: latest)
+                                    }
+                                },
+                                onStepOrder: { cardID, offset, visibleIDs in
+                                    syncCoordinator.enqueueEdit { latest in
+                                        CardEditing.applyingManualStep(moving: cardID, offset: offset, visibleIDs: visibleIDs, in: latest)
+                                    }
                                 }
                             )
                         case .annualFeeAlert:
@@ -288,7 +304,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 420), spacing: 14)], spacing: 14) {
                             ForEach(issues) { issue in
-                                let associatedCard = findCard(for: issue.cardName)
+                                let associatedCard = issue.cardID.flatMap { id in cards.first(where: { $0.id == id }) }
                                 DataIssueGridItem(
                                     issue: issue,
                                     card: associatedCard,
@@ -310,17 +326,6 @@ struct ContentView: View {
         }
     }
 
-
-    private func findCard(for cardName: String) -> SharedCard? {
-        guard !cardName.isEmpty else { return nil }
-        return cards.first { card in
-            let bank = card.bank.trimmingCharacters(in: .whitespacesAndNewlines)
-            let alias = (card.alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = "\(bank.isEmpty ? "未知银行" : bank) - \(alias.isEmpty ? "未命名卡片" : alias)"
-            return name == cardName
-        }
-    }
-    
     private func openUnlockedSession() {
         guard !lockManager.isLocked else { clearPrivateViewState(); return }
         syncCoordinator.setSuspended(isLocked: false)
@@ -550,6 +555,9 @@ struct ContentView: View {
             if let valid = request.valid {
                 cards[index].valid = valid
             }
+            if cards[index].isInitialScan && WalletCardRules.hasCompleteRequiredFields(cards[index]) {
+                cards[index].isInitialScan = false
+            }
             cards[index].lastModifyTime = DateCalculator.timestamp(from: Date())
         }
         return cards
@@ -613,7 +621,9 @@ fileprivate struct CustomAlertOverlay: View {
             }
             switch activeAlert {
             case .deleteCard(let card):
-                Text("\(card.bank) · 尾号 \(String(card.cardNumber.suffix(4)))").font(.headline)
+                let bankName = card.bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "待补充银行") : card.bank
+                let cleanDigits = WalletCardRules.normalizedDigits(card.cardNumber)
+                Text(cleanDigits.isEmpty ? bankName : "\(bankName) · 尾号 \(String(cleanDigits.suffix(4)))").font(.headline)
                 Text("卡片和关联提醒将被删除。同步后，其他设备也会删除这张卡片；此操作无法撤销。")
                     .font(.subheadline).foregroundStyle(.secondary)
             case .unifiedReminders(let billing, let annual, let expiry):
@@ -893,9 +903,10 @@ fileprivate struct DataIssueGridItem: View {
                     .foregroundColor(.primary)
 
                 if let card = card {
+                    let bankName = card.bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "待补充银行") : card.bank
                     HStack(spacing: 7) {
                         WalletBankLogo(bank: card.bank, country: card.country, width: 18, height: 18).accessibilityHidden(true)
-                        Text("\(card.bank) · \(card.alias?.isEmpty == false ? card.alias! : String(localized: "未命名卡片"))")
+                        Text("\(bankName) · \(card.alias?.isEmpty == false ? card.alias! : String(localized: "未命名卡片"))")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundColor(.primary.opacity(0.85))
                             .lineLimit(1)
@@ -919,7 +930,8 @@ fileprivate struct DataIssueGridItem: View {
                 palette.line.frame(height: 1)
                 HStack {
                     if let card = card {
-                        Text("尾号 \(card.cardNumber.suffix(4))")
+                        let digits = WalletCardRules.normalizedDigits(card.cardNumber)
+                        Text(digits.isEmpty ? String(localized: "待补充卡号") : String(localized: "尾号 \(String(digits.suffix(4)))"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.secondary)
                     }

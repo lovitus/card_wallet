@@ -45,6 +45,10 @@ describe('credit amount and pagination contract', () => {
     const rows = prepareTableRows([card('a'), card('b'), card('c', { isSharedLimit: false }), card('d'), card('e', { type: 'HKD' }), card('f', { limit: 300 })])
     expect(rows.map(row => row.limitRowSpan)).toEqual([2, 0, 1, 1, 1, 1])
     expect(prepareTableRows([card('a'), card('b')]).map(row => row.bankRowSpan)).toEqual([2, 0])
+    const emptyDrafts = prepareTableRows([card('s1', { country: '', bank: '' }), card('s2', { country: '', bank: '' })])
+    expect(emptyDrafts.map(row => row.countryRowSpan)).toEqual([1, 1])
+    expect(emptyDrafts.map(row => row.bankRowSpan)).toEqual([1, 1])
+    expect(emptyDrafts.map(row => row.limitRowSpan)).toEqual([1, 1])
     expect(card('a')).not.toHaveProperty('limitRowSpan')
   })
   it('bounds 2000 cards to one page without changing full-group totals', () => {

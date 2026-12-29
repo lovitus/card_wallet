@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -41,6 +42,83 @@ import com.example.creditcard.utils.AppLanguage
 import com.example.creditcard.utils.AppLanguageManager
 import com.example.creditcard.utils.AppThemeMode
 import com.example.creditcard.utils.ThemeManager
+
+/**
+ * 单行紧凑三态卡片排列切换（堆叠卡包 / 平铺卡面 / 紧凑列表），作为本机展示偏好持久化。
+ */
+@Composable
+internal fun WalletDisplayStylePicker() {
+    val walletPreferences = rememberWalletPreferences()
+    val current = walletPreferences.state.displayMode
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("wallet_display_style_picker"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ViewAgenda,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Text(
+            text = stringResource(R.string.wallet_display_style_title),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    WalletDisplayMode.STACK to R.string.wallet_display_stack,
+                    WalletDisplayMode.EXPANDED to R.string.wallet_display_expanded,
+                    WalletDisplayMode.LIST to R.string.wallet_display_list
+                ).forEach { (mode, labelRes) ->
+                    val checked = current == mode
+                    Surface(
+                        onClick = { walletPreferences.setDisplayMode(mode) },
+                        modifier = Modifier
+                            .semantics { selected = checked }
+                            .testTag("wallet_display_${mode.storedValue}"),
+                        shape = CircleShape,
+                        color = if (checked) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        shadowElevation = if (checked) 1.dp else 0.dp
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * 单行紧凑三态外观模式切换（自动 / 浅色 / 深色）。

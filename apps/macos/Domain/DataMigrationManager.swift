@@ -1,7 +1,43 @@
 import Foundation
 
 public class DataMigrationManager {
-    
+    private static let formatterLock = NSLock()
+    private static let validFallbackFormatters: [DateFormatter] = [
+        "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+        "yyyy-MM-dd'T'HH:mm:ssZ",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy/MM/dd",
+        "EEE MMM dd HH:mm:ss zzz yyyy"
+    ].map { format in
+        let df = DateFormatter()
+        df.dateFormat = format
+        df.locale = Locale(identifier: "en_US_POSIX")
+        return df
+    }
+    private static let modifyFractionalISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let modifyPlainISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    private static let modifyFallbackFormatters: [DateFormatter] = [
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy/MM/dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss.SSS",
+        "yyyy/MM/dd HH:mm:ss.SSS",
+        "yyyy-MM-dd",
+        "yyyy/MM/dd"
+    ].map { format in
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     /// 将有效期格式（YYYY-MM-DD, YYYY-MM, ISO Date 串）转换为标准的 MM/YY 格式
     public static func convertValidToMMYY(_ valid: String?) -> String {
         guard let valid = valid, !valid.isEmpty else { return "" }
@@ -26,29 +62,23 @@ public class DataMigrationManager {
             }
         }
         
-        // 3. 尝试使用 DateFormatter 解析 ISO 8601 或其他常见日期字符串
-        let formatters = [
-            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
-            "yyyy-MM-dd'T'HH:mm:ssZ",
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy/MM/dd",
-            "EEE MMM dd HH:mm:ss zzz yyyy"
-        ].map { format -> DateFormatter in
-            let df = DateFormatter()
-            df.dateFormat = format
-            df.locale = Locale(identifier: "en_US_POSIX")
-            return df
-        }
-        
-        for formatter in formatters {
+        // 3. 使用缓存的 POSIX DateFormatter 解析 ISO 8601 或其他常见日期字符串
+        var parsedDate: Date?
+        formatterLock.lock()
+        for formatter in validFallbackFormatters {
             if let date = formatter.date(from: trimmed) {
-                let calendar = Calendar.current
-                let year = calendar.component(.year, from: date)
-                let month = calendar.component(.month, from: date)
-                let monthStr = String(format: "%02d", month)
-                let yearSuffix = String(format: "%02d", year % 100)
-                return "\(monthStr)/\(yearSuffix)"
+                parsedDate = date
+                break
             }
+        }
+        formatterLock.unlock()
+        if let date = parsedDate {
+            let calendar = Calendar.current
+            let year = calendar.component(.year, from: date)
+            let month = calendar.component(.month, from: date)
+            let monthStr = String(format: "%02d", month)
+            let yearSuffix = String(format: "%02d", year % 100)
+            return "\(monthStr)/\(yearSuffix)"
         }
         
         // 4. 降级容错：尝试直接用正则提取数字
@@ -155,34 +185,36 @@ public class DataMigrationManager {
             return date(fromTimestamp: numeric)
         }
 
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = isoFormatter.date(from: trimmed) {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        if let date = modifyFractionalISOFormatter.date(from: trimmed) ?? modifyPlainISOFormatter.date(from: trimmed) {
             return date
         }
-
-        isoFormatter.formatOptions = [.withInternetDateTime]
-        if let date = isoFormatter.date(from: trimmed) {
-            return date
-        }
-
-        let formats = [
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy/MM/dd HH:mm:ss",
-            "yyyy-MM-dd HH:mm:ss.SSS",
-            "yyyy/MM/dd HH:mm:ss.SSS",
-            "yyyy-MM-dd",
-            "yyyy/MM/dd"
-        ]
-        for format in formats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
+        for formatter in modifyFallbackFormatters {
             if let date = formatter.date(from: trimmed) {
                 return date
             }
         }
 
+        return nil
+    }
+
+    private static func ensureOptionalInt(_ value: Any?) -> Int? {
+        guard let value, !(value is NSNull) else { return nil }
+        if let intVal = value as? Int { return intVal }
+        if let doubleVal = value as? Double, doubleVal.isFinite, doubleVal.rounded() == doubleVal,
+           doubleVal >= Double(Int.min), doubleVal < Double(Int.max) {
+            return Int(doubleVal)
+        }
+        if let num = value as? NSNumber {
+            let d = num.doubleValue
+            if d.isFinite, d.rounded() == d, d >= Double(Int.min), d < Double(Int.max) {
+                return Int(d)
+            }
+        }
+        if let str = value as? String {
+            return Int(str.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         return nil
     }
 
@@ -231,11 +263,15 @@ public class DataMigrationManager {
         let nextAnnualFeeCollectionTime = timestampMilliseconds(from: dict["nextAnnualFeeCollectionTime"])
         let lastTime = timestampMilliseconds(from: dict["lastTime"])
         
-        // 7. 确保布尔值正确
+        // 7. 确保布尔值与可选扩展字段正确（历史旧卡缺失 createdAt 时保持 nil，不用当前时间回填）
         let isSharedLimit = ensureBool(dict["isSharedLimit"], defaultValue: true)
         let isFavorite = ensureBool(dict["isFavorite"], defaultValue: false)
+        let isInitialScan = ensureBool(dict["isInitialScan"], defaultValue: false)
         let billingDaySpendingToNextBill = ensureBool(dict["billingDaySpendingToNextBill"], defaultValue: true)
         let cardImages = parseCardImages(dict["cardImages"])
+        let sortOrder = ensureOptionalInt(dict["sortOrder"])
+        let rawCreatedAt = timestampMilliseconds(from: dict["createdAt"])
+        let createdAt = (rawCreatedAt != nil && rawCreatedAt!.isFinite && rawCreatedAt! > 0) ? rawCreatedAt : nil
         
         // 8. 补全最后修改时间，内部统一使用毫秒时间戳
         let lastModifyTime = timestampMilliseconds(from: dict["lastModifyTime"]) ?? currentTimestampMilliseconds()
@@ -265,6 +301,9 @@ public class DataMigrationManager {
             isSharedLimit: isSharedLimit,
             isFavorite: isFavorite,
             cardImages: cardImages,
+            sortOrder: sortOrder,
+            createdAt: createdAt,
+            isInitialScan: isInitialScan,
             extraFields: CardFutureFields.fromJSONObject(dict, known: SharedCard.knownFieldNames)
         )
     }
@@ -315,6 +354,7 @@ public class DataMigrationManager {
                 createdAt: createdAt,
                 source: (dict["source"] as? String) ?? "mac_upload",
                 name: (dict["name"] as? String) ?? "",
+                side: CardImageAsset.normalizedSide(dict["side"] as? String),
                 extraFields: CardFutureFields.fromJSONObject(dict, known: CardImageAsset.knownFieldNames)
             )
         }

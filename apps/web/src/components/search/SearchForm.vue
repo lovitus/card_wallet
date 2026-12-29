@@ -110,7 +110,7 @@
 
 <script>
 import { computed, inject, unref } from 'vue'
-import { matchIssuer } from '@/utils/walletLogoCatalog'
+import { buildBankSelectOption } from '@/utils/walletLogoCatalog'
 
 export default {
   name: 'SearchForm',
@@ -140,13 +140,12 @@ export default {
 
     const bankOptionItems = computed(() => {
       const dark = isDarkTheme.value
-      const base = import.meta.env.BASE_URL
       return (props.options?.bankList || []).map(item => {
-        const issuer = matchIssuer(item.chineseName || item.name)
+        const option = buildBankSelectOption(item.chineseName || item.name, { dark })
         return {
+          ...option,
           value: item.chineseName,
-          label: item.name,
-          logoSrc: issuer ? `${base}wallet-brands/${issuer.resource}${dark ? '_card' : ''}.webp` : ''
+          label: item.name
         }
       })
     })

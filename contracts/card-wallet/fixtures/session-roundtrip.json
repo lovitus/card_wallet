@@ -16,8 +16,11 @@
       "type": "CNY",
       "limit": 1000,
       "isQualified": "3",
+      "sortOrder": 0,
+      "createdAt": 1767225500000,
       "lastModifyTime": 1767225600000,
       "isSharedLimit": true,
+      "isInitialScan": true,
       "billingDaySpendingToNextBill": true,
       "futureSession": {
         "version": 7,
@@ -34,6 +37,7 @@
           "createdAt": 1767225600000,
           "source": "synthetic-test",
           "name": "fixture.png",
+          "side": "front",
           "futureAttachment": {
             "rotation": 90
           }

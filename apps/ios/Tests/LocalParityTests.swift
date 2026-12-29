@@ -1,5 +1,6 @@
 import XCTest
 import Security
+import UIKit
 @testable import CreditCardIOS
 
 final class LocalParityTests: XCTestCase {
@@ -290,6 +291,120 @@ final class LocalParityTests: XCTestCase {
         {"schemaVersion":"4.0.0","encryption":{"algorithm":"AES-256-GCM","kdf":"PBKDF2-HMAC-SHA256","iterations":5000000,"salt":"\(validSalt)","iv":"\(validIV)"},"ciphertext":"\(Data(repeating: 3, count: 16).base64EncodedString())"}
         """
         XCTAssertThrowsError(try CryptoManager.decryptSyncEnvelopeV4(envelopeText: badEnvelope, password: password))
+    }
+
+    func testContractV11OptionalFieldsOmitDefaultsAndRoundTrip() throws {
+        let legacyCard = SharedCard(id: "v11-default", country: "中国", bank: "招商银行", cardNumber: "4111111111111111")
+        let defaultJSON = try JSONDecoder().decode([String: CardJSONValue].self, from: JSONEncoder().encode(legacyCard))
+        XCTAssertNil(defaultJSON["sortOrder"])
+        XCTAssertNil(defaultJSON["createdAt"])
+        XCTAssertNil(defaultJSON["isInitialScan"])
+
+        let firstImg = CardImageAsset(id: "img-1", data: "data:image/jpeg;base64,/9j/2Q==", side: "front")
+        let secondImg = CardImageAsset(id: "img-2", data: "data:image/jpeg;base64,/9j/2Q==", side: "invalid_side")
+        let assigned = CardImageAsset.assigningSide("front", to: "img-2", in: [firstImg, secondImg])
+        XCTAssertNil(assigned[0].side)
+        XCTAssertEqual(assigned[1].side, "front")
+
+        var fullCard = SharedCard(
+            id: "v11-populated",
+            country: "",
+            bank: "",
+            cardNumber: "4111",
+            sortOrder: 3,
+            createdAt: 1767225500000,
+            isInitialScan: true,
+            cardImages: assigned
+        )
+        let encoded = try JSONEncoder().encode(fullCard)
+        let rawMap = try JSONDecoder().decode([String: CardJSONValue].self, from: encoded)
+        XCTAssertEqual(rawMap["sortOrder"], .number(3))
+        XCTAssertEqual(rawMap["createdAt"], .number(1767225500000))
+        XCTAssertEqual(rawMap["isInitialScan"], .bool(true))
+
+        let decoded = try JSONDecoder().decode(SharedCard.self, from: encoded)
+        XCTAssertEqual(decoded.sortOrder, 3)
+        XCTAssertEqual(decoded.createdAt, 1767225500000)
+        XCTAssertTrue(decoded.isInitialScan)
+        XCTAssertEqual(decoded.frontImageAsset?.id, "img-2")
+        XCTAssertTrue(WalletCardRules.matches(decoded, query: "初始扫描"))
+        XCTAssertTrue(WalletCardRules.matches(decoded, query: "INITIAL SCAN"))
+
+        fullCard.isInitialScan = false
+        fullCard.sortOrder = nil
+        fullCard.createdAt = 0
+        let clearedMap = try JSONDecoder().decode([String: CardJSONValue].self, from: JSONEncoder().encode(fullCard))
+        XCTAssertNil(clearedMap["isInitialScan"])
+        XCTAssertNil(clearedMap["sortOrder"])
+        XCTAssertNil(clearedMap["createdAt"])
+    }
+
+    func testDisplayModePreferenceMigratesFromLegacyCompactListWithoutMutatingCards() throws {
+        let suiteName = "wallet-display-mode-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(LocalCardPreferences.displayMode(defaults: defaults), .walletStack)
+
+        defaults.set(true, forKey: LocalCardPreferences.compactListKey)
+        XCTAssertEqual(LocalCardPreferences.displayMode(defaults: defaults), .compactList)
+
+        defaults.set(false, forKey: LocalCardPreferences.compactListKey)
+        XCTAssertEqual(LocalCardPreferences.displayMode(defaults: defaults), .cardGrid)
+
+        LocalCardPreferences.setDisplayMode(.walletStack, defaults: defaults)
+        XCTAssertEqual(LocalCardPreferences.displayMode(defaults: defaults), .walletStack)
+    }
+
+    func testDuplicateCardNumberDetectionAndOCRDisambiguation() throws {
+        let existing = [
+            SharedCard(id: "c1", country: "中国", bank: "招商银行", cardNumber: "4392 2588-0000 0004")
+        ]
+        XCTAssertEqual(WalletCardRules.duplicateCards(for: "4392258800000004", in: existing).map(\.id), ["c1"])
+        XCTAssertTrue(WalletCardRules.duplicateCards(for: "4392258800000004", excludingCardID: "c1", in: existing).isEmpty)
+
+        // OCR 数字消歧、VALID FROM vs VALID THRU 区分与 BIN 自动识别
+        let parsed = CardImageTextScanner.parseCardFields(
+            from: [
+                "VISA INFINITE",
+                "4111 1111 1111 111I",
+                "VALID FROM 08/24  VALID THRU 08/29"
+            ],
+            countries: ["中国", "美国"],
+            banks: ["招商银行"],
+            levels: []
+        )
+        XCTAssertEqual(parsed.cardNumber, "4111111111111111")
+        XCTAssertTrue(parsed.isLuhnValid)
+        XCTAssertEqual(parsed.expiry, "08/29")
+        XCTAssertEqual(parsed.level, "Visa-无限卡")
+
+        // 凸印斜杠 `/` 误识为 `1` 与 BIN 命中发卡行
+        let embossed = CardImageTextScanner.parseCardFields(
+            from: [
+                "6225 88O0 0000 0005",
+                "GOOD THRU 09130"
+            ],
+            countries: ["中国"],
+            banks: ["招商银行"],
+            levels: []
+        )
+        XCTAssertEqual(embossed.expiry, "09/30")
+        XCTAssertEqual(embossed.bank, "招商银行")
+        XCTAssertEqual(embossed.country, "中国")
+        XCTAssertEqual(embossed.currency, "CNY")
+
+        // 扫描低清图策略输出校验（<= 720px, <= 256 KB）
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1400, height: 882))
+        let rawImage = renderer.image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 1400, height: 882))
+        }
+        let cgImage = try XCTUnwrap(rawImage.cgImage)
+        let lowRes = try XCTUnwrap(CardImagePolicy.scanLowResJPEG(from: cgImage))
+        XCTAssertLessThanOrEqual(lowRes.count, CardImagePolicy.scanMaximumStoredBytes)
+        let decodedLowRes = try XCTUnwrap(UIImage(data: lowRes))
+        XCTAssertLessThanOrEqual(max(decodedLowRes.size.width, decodedLowRes.size.height), CGFloat(CardImagePolicy.scanMaximumEdge) + 1)
     }
 }
 

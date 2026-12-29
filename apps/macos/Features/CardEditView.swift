@@ -54,6 +54,7 @@ public struct CardEditView: View {
     @State private var isSharedLimit = true
     @State private var cardImages: [CardImageAsset] = []
     @State private var isImportingImages = false
+    @State private var croppingAsset: CardImageAsset?
 
     private enum EditorSection: String, CaseIterable, Identifiable {
         case basic = "基本信息"
@@ -250,6 +251,7 @@ public struct CardEditView: View {
     /// 实时同步左侧卡面预览模型
     private var previewCard: SharedCard {
         let cleanNumber = cardNumber.replacingOccurrences(of: " ", with: "")
+        let isStillInitialScan = (cardToEdit?.isInitialScan == true) && !missingRequiredItems.isEmpty
         return SharedCard(
             id: cardToEdit?.id ?? "preview",
             cardCategory: cardCategory,
@@ -260,10 +262,23 @@ public struct CardEditView: View {
             level: level,
             type: type.isEmpty ? "CNY" : type.uppercased(),
             limit: parseAmount(limitText),
+            cvv: cvv,
             valid: valid.isEmpty ? "MM/YY" : valid,
             isQualified: isQualified,
-            isSharedLimit: isSharedLimit
+            accountBillDate: accountBillDate,
+            dueDate: dueDate,
+            isSharedLimit: isSharedLimit,
+            cardImages: cardImages,
+            isInitialScan: isStillInitialScan
         )
+    }
+
+    private var duplicateCards: [SharedCard] {
+        let cleanDigits = WalletCardRules.normalizedDigits(cardNumber)
+        guard cleanDigits.count >= 8 else { return [] }
+        return existingCards.filter { item in
+            item.id != cardToEdit?.id && WalletCardRules.normalizedDigits(item.cardNumber) == cleanDigits
+        }
     }
 
     private var missingRequiredItems: [String] {
@@ -308,8 +323,14 @@ public struct CardEditView: View {
                 .onAppear {
                     if !didLoad {
                         loadInitialData()
-                        originalDraft = draftSnapshot
+                        // 若为从快捷扫描带入的新建草稿，视为已有未保存内容
+                        originalDraft = (mode == "add" && cardToEdit != nil) ? [] : draftSnapshot
                         didLoad = true
+                    }
+                }
+                .sheet(item: $croppingAsset) { targetAsset in
+                    CardImageCropSheet(asset: targetAsset) { croppedDataURL, chosenSide in
+                        applyCroppedAsset(id: targetAsset.id, dataURL: croppedDataURL, side: chosenSide)
                     }
                 }
                 .onChange(of: cardCategory) { _, newValue in
@@ -348,8 +369,7 @@ public struct CardEditView: View {
     // MARK: - 左侧实时预览与步骤导航栏
     private var leftPreviewRail: some View {
         VStack(alignment: .leading, spacing: 14) {
-            WalletCardFace(card: previewCard)
-                .frame(height: 144)
+            WalletCardFlipShowcase(card: previewCard, height: 144)
                 .shadow(color: palette.accent.opacity(0.14), radius: 10, y: 4)
 
             // 卡类别切换
@@ -420,6 +440,17 @@ public struct CardEditView: View {
                     Text(missingRequiredItems.joined(separator: "、"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    if mode == "add" || cardToEdit?.isInitialScan == true {
+                        Button(action: quickSaveInitialScan) {
+                            Label("先存为初始扫描", systemImage: "viewfinder")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                        }
+                        .controlSize(.small)
+                        .padding(.top, 2)
+                        .disabled(isImportingPhotoData || isSaving)
+                    }
                 }
             }
             .padding(12)
@@ -537,6 +568,25 @@ public struct CardEditView: View {
                 }
                 if !ocrNotice.isEmpty {
                     Text(ocrNotice).font(.caption).foregroundStyle(.secondary)
+                }
+                if !duplicateCards.isEmpty {
+                    let existingNames = duplicateCards.prefix(2).map { item in
+                        let bankName = item.bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "待补充银行") : item.bank
+                        let tail = String(WalletCardRules.normalizedDigits(item.cardNumber).suffix(4))
+                        return "\(bankName)（尾号 \(tail)）"
+                    }.joined(separator: "、")
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(palette.warning)
+                        Text("卡包中已存在相同卡号的卡片：\(existingNames)。如非多币种或附属卡，请留意避免重复录入。")
+                            .font(.caption)
+                            .foregroundStyle(palette.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
 
                 HStack(alignment: .top, spacing: 14) {
@@ -703,17 +753,46 @@ public struct CardEditView: View {
                 .disabled(isImportingPhotoData)
             }
             if cardImages.isEmpty {
-                Text("可添加实体卡照片或权益截图，本地加密保存。").font(.caption).foregroundStyle(.secondary)
+                Text("可添加实体卡照片或权益截图，支持裁剪后设为卡片正面或背面展示。").font(.caption).foregroundStyle(.secondary)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(cardImages) { image in
                             VStack(alignment: .leading, spacing: 6) {
-                                CardImageView(asset: image, pixels: 340).frame(width: 146, height: 92)
-                                HStack {
+                                ZStack(alignment: .topLeading) {
+                                    CardImageView(asset: image, pixels: 340).frame(width: 154, height: 96)
+                                    if let side = image.side {
+                                        Text(side == "front" ? "正面" : "背面")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(palette.accent.opacity(0.9), in: Capsule())
+                                            .padding(6)
+                                    }
+                                }
+                                .contextMenu {
+                                    Button("裁剪并设正反面…") { croppingAsset = image }
+                                    Divider()
+                                    Button("直接设为正面") { cardImages = CardImageAsset.assigningSide("front", to: image.id, in: cardImages) }
+                                    Button("直接设为背面") { cardImages = CardImageAsset.assigningSide("back", to: image.id, in: cardImages) }
+                                    if image.side != nil {
+                                        Button("取消正反面标记") { cardImages = CardImageAsset.assigningSide(nil, to: image.id, in: cardImages) }
+                                    }
+                                    Divider()
+                                    Button("识别卡面文字") { recognizeCardFromAsset(image) }
+                                    Button("移除图片", role: .destructive) { cardImages.removeAll { $0.id == image.id } }
+                                }
+                                HStack(spacing: 6) {
                                     Text(image.name.isEmpty ? String(localized: "卡片图片") : image.name)
                                         .font(.caption).lineLimit(1).truncationMode(.middle)
-                                    Spacer()
+                                    Spacer(minLength: 2)
+                                    Button { croppingAsset = image } label: {
+                                        Image(systemName: "crop")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help("裁剪并设为卡片正面或背面")
+                                    .accessibilityLabel("裁剪并设为卡片正面或背面")
                                     Button { recognizeCardFromAsset(image) } label: {
                                         Image(systemName: "text.viewfinder")
                                     }
@@ -722,7 +801,7 @@ public struct CardEditView: View {
                                         Image(systemName: "trash")
                                     }
                                     .buttonStyle(.borderless).help("移除图片").accessibilityLabel("移除图片")
-                                }.frame(width: 146)
+                                }.frame(width: 154)
                                 Text(formatFileSize(imageByteSize(image))).font(.caption2).foregroundStyle(.secondary)
                             }
                         }
@@ -787,7 +866,8 @@ public struct CardEditView: View {
         [country, cardCategory, bank, cardNumber, alias, level, type, limitText, cvv, valid, annualFeeText, isQualified,
          nextAnnualFeeCollectionTime.map { String(Calendar.current.startOfDay(for: $0).timeIntervalSince1970) } ?? "",
          lastTime.map { String(Calendar.current.startOfDay(for: $0).timeIntervalSince1970) } ?? "",
-         accountBillDate, dueDate, String(billingDaySpendingToNextBill), equity, remark, String(isSharedLimit)] + cardImages.map(\.id)
+         accountBillDate, dueDate, String(billingDaySpendingToNextBill), equity, remark, String(isSharedLimit)]
+         + cardImages.map { "\($0.id):\($0.side ?? ""):\($0.createdAt)" }
     }
     private var hasUnsavedChanges: Bool { didLoad && draftSnapshot != originalDraft }
     private func requestDismiss() {
@@ -973,13 +1053,27 @@ public struct CardEditView: View {
             return
         }
 
+        let lastModifyTimestamp = DateCalculator.timestamp(from: Date())
+        let finalCard = buildCardPayload(lastModifyTimestamp: lastModifyTimestamp, initialScan: false)
+        submitCard(finalCard)
+    }
+
+    private func quickSaveInitialScan() {
+        guard !isSaving, !isLocked else { return }
+        let nowTimestamp = DateCalculator.timestamp(from: Date())
+        let initialScanCard = buildCardPayload(lastModifyTimestamp: nowTimestamp, initialScan: true)
+        submitCard(initialScanCard)
+    }
+
+    private func buildCardPayload(lastModifyTimestamp: Double, initialScan: Bool) -> SharedCard {
+        let cleanNumber = cardNumber.replacingOccurrences(of: " ", with: "")
         let feeTimeTimestamp = isDebitCard || isUltimateFreeFee ? nil : nextAnnualFeeCollectionTime.map { DateCalculator.timestamp(from: $0) }
         let lastTimeTimestamp = isDebitCard ? nil : lastTime.map { DateCalculator.timestamp(from: $0) }
-        let lastModifyTimestamp = DateCalculator.timestamp(from: Date())
-        let parsedLimit: Double? = isDebitCard ? 0.0 : parseAmount(limitText)
-        let parsedAnnualFee: Double? = isDebitCard ? 0.0 : parseAmount(annualFeeText)
+        let parsedLimit: Double? = isDebitCard ? 0.0 : (parseAmount(limitText) ?? (initialScan ? 0.0 : nil))
+        let parsedAnnualFee: Double? = isDebitCard ? 0.0 : (parseAmount(annualFeeText) ?? (initialScan ? 0.0 : nil))
+        let resolvedCreatedAt: Double? = mode == "add" ? (cardToEdit?.createdAt ?? lastModifyTimestamp) : cardToEdit?.createdAt
 
-        let finalCard = SharedCard(
+        return SharedCard(
             id: cardToEdit?.id ?? UUID().uuidString,
             cardCategory: cardCategory,
             country: country.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -992,7 +1086,7 @@ public struct CardEditView: View {
             cvv: cvv.trimmingCharacters(in: .whitespacesAndNewlines),
             valid: valid.trimmingCharacters(in: .whitespacesAndNewlines),
             annualFee: parsedAnnualFee,
-            isQualified: isDebitCard ? "" : isQualified.trimmingCharacters(in: .whitespacesAndNewlines),
+            isQualified: isDebitCard ? "" : (isQualified.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && initialScan ? "2" : isQualified.trimmingCharacters(in: .whitespacesAndNewlines)),
             nextAnnualFeeCollectionTime: feeTimeTimestamp,
             lastTime: lastTimeTimestamp,
             accountBillDate: isDebitCard ? "" : accountBillDate.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1004,9 +1098,14 @@ public struct CardEditView: View {
             isSharedLimit: isDebitCard ? false : isSharedLimit,
             isFavorite: cardToEdit?.isFavorite ?? false,
             cardImages: cardImages,
+            sortOrder: cardToEdit?.sortOrder,
+            createdAt: resolvedCreatedAt,
+            isInitialScan: initialScan,
             extraFields: cardToEdit?.extraFields ?? [:]
         )
+    }
 
+    private func submitCard(_ finalCard: SharedCard) {
         isSaving = true
         saveTask = Task { @MainActor in
             defer { isSaving = false }
@@ -1019,6 +1118,14 @@ public struct CardEditView: View {
             } catch is CancellationError { }
             catch { if !isLocked { validationMessage = String(localized: "未能保存卡片，请重试；已有数据没有被更改") } }
         }
+    }
+
+    private func applyCroppedAsset(id: String, dataURL: String, side: String) {
+        guard let idx = cardImages.firstIndex(where: { $0.id == id }) else { return }
+        cardImages[idx].data = dataURL
+        cardImages[idx].mimeType = "image/jpeg"
+        cardImages[idx].createdAt = DataMigrationManager.currentTimestampMilliseconds()
+        cardImages = CardImageAsset.assigningSide(side, to: id, in: cardImages)
     }
 
     private func importImageFiles(_ urls: [URL]) {
@@ -1046,11 +1153,19 @@ public struct CardEditView: View {
     private func recognizeCardFromURL(_ url: URL) {
         isRecognizingCard = true
         ocrNotice = ""
+        let assignFront = !cardImages.contains(where: { $0.side == "front" })
         ocrTask?.cancel()
         ocrTask = Task {
-            let result = await Task.detached(priority: .userInitiated) { CardImageOCR.recognize(url: url) }.value
+            let payload = await Task.detached(priority: .userInitiated) {
+                CardImageOCR.scan(url: url, assignFrontSide: assignFront)
+            }.value
             guard !Task.isCancelled else { return }
-            applyOCRResult(result)
+            var attachedLowRes = false
+            if let lowRes = payload.lowResAsset, CardImagePolicy.canAppend(existing: cardImages.count, incoming: 1) {
+                cardImages.append(lowRes)
+                attachedLowRes = true
+            }
+            applyOCRResult(payload.ocr, attachedLowRes: attachedLowRes)
         }
     }
 
@@ -1061,13 +1176,13 @@ public struct CardEditView: View {
         ocrTask = Task {
             let result = await Task.detached(priority: .userInitiated) { CardImageOCR.recognize(asset: asset) }.value
             guard !Task.isCancelled else { return }
-            applyOCRResult(result)
+            applyOCRResult(result, attachedLowRes: false)
         }
     }
 
-    private func applyOCRResult(_ result: CardOCRResult) {
+    private func applyOCRResult(_ result: CardOCRResult, attachedLowRes: Bool) {
         isRecognizingCard = false
-        guard !result.isEmpty else {
+        guard !result.isEmpty || attachedLowRes else {
             ocrNotice = String(localized: "未从图片中识别到有效卡号或有效期，请手动输入。")
             return
         }
@@ -1080,7 +1195,32 @@ public struct CardEditView: View {
             valid = expiry
             filled.append(String(localized: "有效期"))
         }
-        ocrNotice = String(localized: "已识别并填入：\(filled.joined(separator: "、"))，请核对后保存。")
+        if bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let detectedBank = result.bank, !detectedBank.isEmpty {
+            bank = detectedBank
+            filled.append(String(localized: "发卡银行"))
+        }
+        if country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let detectedCountry = result.country, !detectedCountry.isEmpty {
+            country = detectedCountry
+            filled.append(String(localized: "国家/地区"))
+        }
+        if level.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let detectedLevel = result.level, !detectedLevel.isEmpty {
+            level = detectedLevel
+            filled.append(String(localized: "卡片等级"))
+        }
+        if let detectedCategory = result.cardCategory, detectedCategory == "debit", mode == "add" {
+            cardCategory = "debit"
+        }
+        checkExistingSharedLimit()
+        if filled.isEmpty && attachedLowRes {
+            ocrNotice = String(localized: "已自动保存低清卡面照片，未能识别文字字段，可直接存为“初始扫描”或手动补全。")
+        } else if attachedLowRes {
+            ocrNotice = String(localized: "已识别并填入：\(filled.joined(separator: "、"))，并自动附带低清卡面图。")
+        } else {
+            ocrNotice = String(localized: "已识别并填入：\(filled.joined(separator: "、"))，请核对后保存。")
+        }
     }
 
     private func imageByteSize(_ asset: CardImageAsset) -> Int64 {

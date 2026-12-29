@@ -216,4 +216,42 @@
   <string name="wallet_language_system">跟随系统</string>
   <string name="wallet_language_zh">简体中文</string>
   <string name="wallet_language_en">English</string>
+
+  <!-- 卡包堆叠展示偏好、初始扫描、手动排序与卡面裁切 -->
+  <string name="wallet_display_style_title">卡片排列</string>
+  <string name="wallet_display_stack">堆叠卡包</string>
+  <string name="wallet_display_expanded">平铺卡面</string>
+  <string name="wallet_display_list">紧凑列表</string>
+  <string name="wallet_initial_scan_badge">初始扫描</string>
+  <string name="wallet_initial_scan_filter">初始扫描 %1$d</string>
+  <string name="wallet_initial_scan_pending_bank">待补全银行</string>
+  <string name="wallet_initial_scan_banner_title">当前为「初始扫描」状态</string>
+  <string name="wallet_initial_scan_banner_body">已保留扫描信息与低清卡面快照，可随时编辑补全银行、国家/地区与有效期。</string>
+  <string name="wallet_initial_scan_complete_btn">去补全资料</string>
+  <string name="wallet_quick_save_initial_scan">直接保存（初始扫描）</string>
+  <string name="wallet_keep_initial_scan_save">保存并保留「初始扫描」状态</string>
+  <string name="wallet_initial_scan_saved_toast">已保存为「初始扫描」</string>
+  <string name="wallet_card_face_front">正面</string>
+  <string name="wallet_card_face_back">背面</string>
+  <string name="wallet_card_flip_to_back">看背面</string>
+  <string name="wallet_card_flip_to_front">看正面</string>
+  <string name="wallet_card_open_details">卡片详情</string>
+  <string name="wallet_reorder_enter">调整手动排序顺序</string>
+  <string name="wallet_reorder_exit">完成排序</string>
+  <string name="wallet_reorder_bar_title">手动排序 · 点击上下箭头调整位置</string>
+  <string name="wallet_reorder_move_up">上移卡片</string>
+  <string name="wallet_reorder_move_down">下移卡片</string>
+  <string name="wallet_reorder_saved_toast">已保存手动排序顺序</string>
+  <string name="wallet_duplicate_warn_title">检测到相同卡号</string>
+  <string name="wallet_duplicate_warn_body">卡包中已存在：%1$s。若为附属卡或双币同号卡，仍可正常保存。</string>
+  <string name="crop_dialog_title">裁切卡面（1.586:1）</string>
+  <string name="crop_rotate_90">旋转 90°</string>
+  <string name="crop_reset">重置视角</string>
+  <string name="crop_gesture_hint">双指缩放 · 拖动对齐银行卡边框</string>
+  <string name="crop_assign_front">设为正面</string>
+  <string name="crop_assign_back">设为背面</string>
+  <string name="crop_save_as_front">裁剪并设为正面</string>
+  <string name="crop_save_as_back">裁剪并设为背面</string>
+  <string name="crop_action_btn">裁剪</string>
+  <string name="wallet_detail_added_time">添加时间</string>
 </resources>

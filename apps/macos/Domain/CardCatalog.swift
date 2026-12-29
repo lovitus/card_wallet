@@ -18,14 +18,8 @@ struct CardCatalogItem: Identifiable, Sendable {
     init(card: SharedCard) {
         self.card = card
         brand = CardBrand.detect(from: card.cardNumber, level: card.level)
-        if card.cardCategory != "debit",
-           let bill = Int((card.accountBillDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)),
-           let due = Int((card.dueDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)),
-           (1...31).contains(bill), (1...31).contains(due) {
-            interestFreeDays = DateCalculator.calculateInterestFreeDays(card: card)
-        } else {
-            interestFreeDays = nil
-        }
+        let days = WalletCardRules.interestFreeDays(card)
+        interestFreeDays = days >= 0 ? days : nil
         needsAnnualReview = DateCalculator.annualFeeDetection(for: card) != nil
         searchText = WalletCardRules.searchText(card)
     }
@@ -35,8 +29,9 @@ struct CardCatalogQuery: Equatable, Sendable {
     var search = ""
     var bank = ""
     var category: CardCategoryFilter = .all
+    var onlyInitialScan = false
     var group: GroupOption = .none
-    var sort: SortOption = .limitDesc
+    var sort: SortOption = .manual
 }
 
 struct CardCatalogGroup: Identifiable, Sendable {
@@ -52,25 +47,15 @@ enum CardCatalog {
         let filtered = items.filter { item in
             let categoryMatches = query.category == .all || (query.category == .debit) == (item.card.cardCategory == "debit")
             let bankMatches = query.bank.isEmpty || BankNameNormalizer.namesReferToSameBank(query.bank, item.card.bank)
-            return categoryMatches && bankMatches && WalletCardRules.matches(item.card, query: search, index: item.searchText)
+            let scanMatches = !query.onlyInitialScan || item.card.isInitialScan
+            return categoryMatches && bankMatches && scanMatches && WalletCardRules.matches(item.card, query: search, index: item.searchText)
         }
-        let sorted = filtered.sorted { a, b in
-            switch query.sort {
-            case .limitAsc, .limitDesc:
-                let left = a.card.cardCategory == "debit" ? 0 : max(0, a.card.limit ?? 0)
-                let right = b.card.cardCategory == "debit" ? 0 : max(0, b.card.limit ?? 0)
-                if left != right { return query.sort == .limitAsc ? left < right : left > right }
-            case .daysAsc, .daysDesc:
-                if a.interestFreeDays == nil && b.interestFreeDays != nil { return false }
-                if a.interestFreeDays != nil && b.interestFreeDays == nil { return true }
-                if let left = a.interestFreeDays, let right = b.interestFreeDays, left != right {
-                    return query.sort == .daysAsc ? left < right : left > right
-                }
-            case .lastModify:
-                if a.card.lastModifyTime != b.card.lastModifyTime { return a.card.lastModifyTime > b.card.lastModifyTime }
-            }
-            return a.id < b.id
-        }
+        let sorted = WalletCardRules.sortItems(
+            filtered,
+            key: query.sort.contractKey,
+            cardOf: \.card,
+            precomputedDays: \.interestFreeDays
+        )
         let grouped = Dictionary(grouping: sorted) { item in
             switch query.group {
             case .none: return ""

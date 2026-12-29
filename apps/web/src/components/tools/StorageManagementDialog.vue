@@ -18,19 +18,19 @@
       <div class="metric-grid">
         <div class="metric-card">
           <span>浏览器已用空间</span>
-          <strong>{{ formatBytes(usage) }}</strong>
+          <strong>{{ formatByteSize(usage) }}</strong>
         </div>
         <div class="metric-card">
           <span>浏览器可用配额</span>
-          <strong>{{ formatBytes(quota) }}</strong>
+          <strong>{{ formatByteSize(quota) }}</strong>
         </div>
         <div class="metric-card">
           <span>卡片数据估算</span>
-          <strong>{{ formatBytes(cardDataBytes) }}</strong>
+          <strong>{{ formatByteSize(cardDataBytes) }}</strong>
         </div>
         <div class="metric-card">
           <span>卡片图片</span>
-          <strong>{{ imageCount }} 张 · {{ formatBytes(imageBytes) }}</strong>
+          <strong>{{ imageCount }} 张 · {{ formatByteSize(imageBytes) }}</strong>
         </div>
       </div>
 
@@ -68,6 +68,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { localDataStore } from '@/utils/indexedDbStorage'
+import { dataUrlByteSize, formatByteSize } from '@/utils/cardImageDisplay'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -113,27 +114,32 @@ const alertDescription = computed(() => {
   return ''
 })
 
-const cardDataBytes = computed(() => new Blob([JSON.stringify(props.cards)]).size)
-const allImages = computed(() => props.cards.flatMap(card => Array.isArray(card.cardImages) ? card.cardImages : []))
-const imageCount = computed(() => allImages.value.length)
-const imageBytes = computed(() => allImages.value.reduce((sum, image) => {
-  const raw = String(image?.data || '').replace(/^data:[^,]+,/, '')
-  return sum + Math.floor(raw.length * 0.75)
-}, 0))
+const cardDataBytes = ref(0)
+const imageCount = ref(0)
+const imageBytes = ref(0)
 const usagePercentage = computed(() => quota.value > 0 ? Math.min(100, Math.round((usage.value / quota.value) * 100)) : 0)
 
-const formatBytes = value => {
-  const bytes = Number(value || 0)
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`
+const computeCardPayloadMetrics = () => {
+  const cards = Array.isArray(props.cards) ? props.cards : []
+  cardDataBytes.value = new Blob([JSON.stringify(cards)]).size
+  let totalImages = 0
+  let totalImgBytes = 0
+  for (const card of cards) {
+    if (!Array.isArray(card?.cardImages)) continue
+    for (const img of card.cardImages) {
+      totalImages += 1
+      totalImgBytes += dataUrlByteSize(typeof img === 'string' ? img : img?.data)
+    }
+  }
+  imageCount.value = totalImages
+  imageBytes.value = totalImgBytes
 }
 
 const refresh = async () => {
   const seq = ++refreshSeq
   loading.value = true
   try {
+    computeCardPayloadMetrics()
     // 先读取本地 IndexedDB / 存储可用信息，不受浏览器 StorageManager API 异常影响
     const info = localDataStore.info()
     if (seq !== refreshSeq) return

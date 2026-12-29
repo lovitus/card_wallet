@@ -41,26 +41,44 @@
           </el-button>
         </div>
 
+        <div v-if="isMobileViewport" class="mobile-stack-switch" role="radiogroup" :aria-label="t('移动端卡片视图样式', 'Mobile card layout')">
+          <button
+            type="button"
+            class="stack-switch-btn"
+            :class="{ active: mobileCardLayout === 'grid' }"
+            @click="setMobileCardLayout('grid')"
+          >
+            {{ t('平铺', 'Grid') }}
+          </button>
+          <button
+            type="button"
+            class="stack-switch-btn"
+            :class="{ active: mobileCardLayout === 'stack' }"
+            @click="setMobileCardLayout('stack')"
+          >
+            {{ t('卡包堆叠', 'Wallet Stack') }}
+          </button>
+        </div>
+
         <div class="filter-item">
-          <span class="filter-label">分组：</span>
-          <el-select v-model="groupBy" size="small" class="tech-select" placeholder="无分组">
-            <el-option label="无分组" value="none" />
-            <el-option label="按发卡行" value="bank" />
-            <el-option label="按地区" value="country" />
-            <el-option label="按卡等级" value="level" />
-            <el-option label="按卡组织" value="organization" />
+          <span class="filter-label">{{ t('分组：', 'Group:') }}</span>
+          <el-select v-model="groupBy" size="small" class="tech-select" :placeholder="t('无分组', 'None')">
+            <el-option :label="t('无分组', 'None')" value="none" />
+            <el-option :label="t('按发卡行', 'By Issuer')" value="bank" />
+            <el-option :label="t('按地区', 'By Region')" value="country" />
+            <el-option :label="t('按卡等级', 'By Tier')" value="level" />
+            <el-option :label="t('按卡组织', 'By Network')" value="organization" />
           </el-select>
         </div>
         <div class="filter-item">
-          <span class="filter-label">排序：</span>
-          <el-select v-model="sortBy" size="small" class="tech-select" placeholder="默认排序">
-            <el-option label="默认排序" value="default" />
-            <el-option label="额度：从高到低" value="limit-desc" />
-            <el-option label="额度：从低到高" value="limit-asc" />
-            <el-option label="下次年费时间" value="annualFee" />
-            <el-option label="最近修改时间" value="modifyTime" />
-            <el-option label="免息期：从长到短" value="interest-desc" />
-            <el-option label="免息期：从短到长" value="interest-asc" />
+          <span class="filter-label">{{ t('排序：', 'Sort:') }}</span>
+          <el-select v-model="sortBy" size="small" class="tech-select" :placeholder="t('手动排序（默认）', 'Manual Order')">
+            <el-option
+              v-for="[key, zhLabel, enLabel] in sortOptions"
+              :key="key"
+              :label="t(zhLabel, enLabel || zhLabel)"
+              :value="key"
+            />
           </el-select>
         </div>
       </div>
@@ -113,19 +131,30 @@
             </div>
           </div>
 
-          <!-- 分组内的卡片网格 (支持折叠与收缩过渡动画) -->
+          <!-- 分组内的卡片网格 / 移动端可选 Apple Wallet 堆叠卡包 -->
           <el-collapse-transition>
             <div v-if="!isGroupCollapsed(group.key)">
               <TransitionGroup
                 name="card-flip-list"
                 tag="div"
                 class="card-grid"
+                :class="{ 'is-wallet-stack': isStackActive }"
               >
                 <div
-                  v-for="card in group.cards"
+                  v-for="(card, cardIdx) in group.cards"
                   :key="card.id"
                   class="card-item-wrapper"
-                  :class="{ 'is-selected': isCardSelected(card.id) }"
+                  :class="{
+                    'is-selected': isCardSelected(card.id),
+                    'is-drop-target': dragOverCardId === card.id && draggingCardId !== card.id,
+                    'is-dragging-source': draggingCardId === card.id,
+                    'is-stack-expanded': isStackActive && (activeStackedCardId === card.id || (!activeStackedCardId && cardIdx === group.cards.length - 1))
+                  }"
+                  :style="isStackActive ? { '--stack-index': cardIdx } : undefined"
+                  @click="handleStackCardTap(card.id)"
+                  @dragover.prevent="onCardDragOver(card)"
+                  @dragleave="onCardDragLeave(card)"
+                  @drop.prevent="onCardDrop(card)"
                   @contextmenu.prevent="handleContextMenu(card, $event)"
                 >
                   <!-- 悬浮精细 Checkbox (用于批量操作) -->
@@ -135,6 +164,39 @@
                       @change="(checked) => handleCardSelect(card, checked)"
                       class="card-checkbox"
                     />
+                  </div>
+
+                  <!-- 手动排序专属独立拖拽手柄与无障碍上下移动按钮 -->
+                  <div v-if="isManualSort" class="card-reorder-overlay" @click.stop>
+                    <button
+                      type="button"
+                      class="reorder-mini-btn card-drag-handle"
+                      draggable="true"
+                      :aria-label="t('拖拽调整卡片顺序', 'Drag to reorder card')"
+                      :title="t('按住拖拽排序', 'Drag to reorder')"
+                      @dragstart="onCardDragStart(card, $event)"
+                      @dragend="onCardDragEnd"
+                    >
+                      ⋮⋮
+                    </button>
+                    <button
+                      type="button"
+                      class="reorder-mini-btn"
+                      :aria-label="t('前移卡片', 'Move card earlier')"
+                      :title="t('前移', 'Move up')"
+                      @click.stop="emitMoveCard(card.id, -1)"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="reorder-mini-btn"
+                      :aria-label="t('后移卡片', 'Move card later')"
+                      :title="t('后移', 'Move down')"
+                      @click.stop="emitMoveCard(card.id, 1)"
+                    >
+                      ↓
+                    </button>
                   </div>
 
                   <el-button class="card-favorite-control" text circle :aria-label="favoriteIds.has(card.id) ? '取消收藏' : '收藏卡片'" :aria-pressed="favoriteIds.has(card.id)" @click.stop="$emit('toggle-favorite', card.id)">
@@ -167,6 +229,14 @@
       :style="{ left: contextMenuX + 'px', top: contextMenuY + 'px' }"
     >
       <el-menu>
+        <el-menu-item v-if="isManualSort" index="move-up" @click="handleContextMenuAction('move-up')">
+          <el-icon><ArrowUp /></el-icon>
+          <span>{{ t('前移一位', 'Move Up') }}</span>
+        </el-menu-item>
+        <el-menu-item v-if="isManualSort" index="move-down" @click="handleContextMenuAction('move-down')">
+          <el-icon><ArrowDown /></el-icon>
+          <span>{{ t('后移一位', 'Move Down') }}</span>
+        </el-menu-item>
         <el-menu-item index="flip" @click="handleContextMenuAction('flip')">
           <el-icon><Refresh /></el-icon>
           <span>3D翻转卡片 (查看背面)</span>
@@ -193,18 +263,21 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, toRef, onUnmounted, inject, nextTick } from 'vue'
-import { sortCards } from '@/utils/cardCatalog'
+import { ref, computed, watch, toRef, onMounted, onUnmounted, inject, nextTick } from 'vue'
+import { normalizeSortMode, sortCards, sortOptions } from '@/utils/cardCatalog'
 import { normalizeBankNameForMatch } from '@/utils/bankName'
 import { creditLimitMetrics, formatCreditAmount } from '@/utils/cardMetrics'
 import { cardOrganization, cardOrganizationName } from '@/utils/cardBrand'
 import { pageGroups } from '@/utils/cardPagination'
 import { usePagedCards } from '@/composables/usePagedCards'
+import { useLocale } from '@/composables/useLocale'
 import WalletPagination from '../common/WalletPagination.vue'
 import WalletBrandMark from '../common/WalletBrandMark.vue'
 import { StorageManager } from '@/utils/storage'
 import { Edit, Delete, View, Check, Refresh, OfficeBuilding, Location, CreditCard, ArrowDown, ArrowUp, Star, StarFilled, Medal } from '@element-plus/icons-vue'
 import CreditCardPhysicsCard from './CreditCardPhysicsCard.vue'
+
+const { t } = inject('locale', null) || useLocale()
 
 const props = defineProps({
   favoriteIds: { type: Set, default: () => new Set() },
@@ -227,7 +300,9 @@ const emit = defineEmits([
   'annual-fee-qualified',
   'card-number-visibility',
   'cvv-visibility',
-  'selection-change'
+  'selection-change',
+  'move-card',
+  'reorder-cards'
 ])
 
 const readLocalStorage = (key, fallback) => {
@@ -246,10 +321,90 @@ const writeLocalStorage = (key, value) => {
   }
 }
 
-// 分组与排序控制状态（默认按照发卡行 bank 分组，对齐 Mac 端原生面板）
+// 分组与排序控制状态（默认按照发卡行 bank 分组，排序默认 manual）
 const groupBy = ref(readLocalStorage('creditCardGroupMode', 'bank'))
-const localSortBy = ref(readLocalStorage('creditCardSortMode', 'default'))
-const sortBy = computed({ get: () => props.sortMode ?? localSortBy.value, set: value => { localSortBy.value = value; emit('update:sortMode', value) } })
+const localSortBy = ref(normalizeSortMode(readLocalStorage('creditCardSortMode', 'manual')))
+const sortBy = computed({
+  get: () => normalizeSortMode(props.sortMode ?? localSortBy.value),
+  set: value => {
+    const normalized = normalizeSortMode(value)
+    localSortBy.value = normalized
+    emit('update:sortMode', normalized)
+  }
+})
+const isManualSort = computed(() => sortBy.value === 'manual')
+
+// 仅移动端视口可选的 Apple Wallet 堆叠卡包展示偏好（纯本机 localStorage，绝不作为桌面默认）
+const MOBILE_STACK_KEY = 'walletMobileCardLayoutV1'
+const mobileCardLayout = ref(readLocalStorage(MOBILE_STACK_KEY, 'grid') === 'stack' ? 'stack' : 'grid')
+const isMobileViewport = ref(false)
+const activeStackedCardId = ref('')
+let mobileMediaQuery = null
+let mobileMediaListener = null
+
+const updateMobileViewport = () => {
+  if (typeof window === 'undefined') return
+  isMobileViewport.value = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 768px)').matches
+    : window.innerWidth <= 768
+}
+
+const setMobileCardLayout = (mode) => {
+  const next = mode === 'stack' ? 'stack' : 'grid'
+  mobileCardLayout.value = next
+  writeLocalStorage(MOBILE_STACK_KEY, next)
+}
+
+const isStackActive = computed(() => isMobileViewport.value && mobileCardLayout.value === 'stack')
+
+const handleStackCardTap = (cardId) => {
+  if (!isStackActive.value) return
+  activeStackedCardId.value = activeStackedCardId.value === cardId ? '' : cardId
+}
+
+onMounted(() => {
+  updateMobileViewport()
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    mobileMediaQuery = window.matchMedia('(max-width: 768px)')
+    mobileMediaListener = (e) => { isMobileViewport.value = e.matches }
+    mobileMediaQuery.addEventListener?.('change', mobileMediaListener)
+  }
+})
+
+// 手动拖拽排序状态
+const draggingCardId = ref('')
+const dragOverCardId = ref('')
+
+const onCardDragStart = (card, event) => {
+  if (!isManualSort.value) return
+  draggingCardId.value = card.id
+  if (event?.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', card.id)
+  }
+}
+
+const onCardDragOver = (card) => {
+  if (!isManualSort.value || !draggingCardId.value || draggingCardId.value === card.id) return
+  dragOverCardId.value = card.id
+}
+
+const onCardDragLeave = (card) => {
+  if (dragOverCardId.value === card.id) dragOverCardId.value = ''
+}
+
+const onCardDrop = (targetCard) => {
+  const sourceId = draggingCardId.value
+  draggingCardId.value = ''
+  dragOverCardId.value = ''
+  if (!isManualSort.value || !sourceId || !targetCard || sourceId === targetCard.id) return
+  emit('reorder-cards', { sourceId, targetId: targetCard.id })
+}
+
+const onCardDragEnd = () => {
+  draggingCardId.value = ''
+  dragOverCardId.value = ''
+}
 
 // 监听分组与排序方式，存入 localStorage
 watch(groupBy, (newVal) => {
@@ -411,10 +566,28 @@ const closeContextMenu = () => {
   document.removeEventListener('click', closeContextMenu)
 }
 
+const emitMoveCard = (cardId, direction) => {
+  if (!cardId || !direction) return
+  const step = direction < 0 ? -1 : 1
+  for (const group of groupedCards.value) {
+    const idx = group.cards.findIndex(item => item.id === cardId)
+    if (idx !== -1) {
+      const neighbor = group.cards[idx + step]
+      if (!neighbor) return
+      emit('move-card', { cardId, direction: step, neighborId: neighbor.id })
+      return
+    }
+  }
+}
+
 const handleContextMenuAction = (action) => {
   if (!contextMenuRow.value) return
 
-  if (action === 'flip') {
+  if (action === 'move-up') {
+    emitMoveCard(contextMenuRow.value.id, -1)
+  } else if (action === 'move-down') {
+    emitMoveCard(contextMenuRow.value.id, 1)
+  } else if (action === 'flip') {
     const cardInst = cardRefs.value[contextMenuRow.value.id]
     if (cardInst && cardInst.flipCard) {
       cardInst.flipCard()
@@ -475,7 +648,13 @@ watch(() => props.tableData.map(card => card.id), ids => {
   const selection = props.selectedRows.filter(card => available.has(card.id))
   if (selection.length !== props.selectedRows.length) emit('selection-change', selection)
 })
-onUnmounted(() => { document.removeEventListener('click', closeContextMenu); contextMenuRow.value = null })
+onUnmounted(() => {
+  document.removeEventListener('click', closeContextMenu)
+  contextMenuRow.value = null
+  if (mobileMediaQuery && mobileMediaListener) {
+    mobileMediaQuery.removeEventListener?.('change', mobileMediaListener)
+  }
+})
 
 // 暴露清理勾选的方法（配合 App.vue 的 clearSelection 触发，主要用于向后兼容）
 const clearSelection = () => {
@@ -617,7 +796,34 @@ defineExpose({
     }
 
     .tech-select {
-      width: 132px;
+      width: 158px;
+    }
+  }
+
+  .mobile-stack-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--cl-surface);
+    border: 1px solid var(--cl-border);
+    gap: 2px;
+
+    .stack-switch-btn {
+      appearance: none;
+      border: none;
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--cl-text-secondary);
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.16s ease;
+
+      &.active {
+        background: var(--cl-accent);
+        color: #ffffff;
+      }
     }
   }
 }
@@ -752,10 +958,62 @@ defineExpose({
 }
 
 @media (max-width: 768px) {
+  .card-list-actions {
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    gap: 6px 10px;
+  }
+
+  .card-group-sort-filters {
+    gap: 6px 10px;
+    width: 100%;
+
+    .filter-item .tech-select {
+      width: 118px;
+    }
+  }
+
   .card-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     padding: 8px 4px 18px 4px;
+
+    /* Apple Wallet 移动端堆叠卡包模式（仅在移动端用户显式开启时激活） */
+    &.is-wallet-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      padding: 6px 4px 24px;
+
+      .card-item-wrapper {
+        margin-top: -164px;
+        z-index: calc(var(--stack-index, 0) + 1);
+        transition: margin 0.34s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: 0 -8px 22px rgba(15, 23, 42, 0.32);
+
+        &:first-child {
+          margin-top: 0;
+        }
+
+        &.is-stack-expanded {
+          margin-bottom: 172px;
+          transform: translateY(-4px);
+
+          &:last-child {
+            margin-bottom: 0;
+          }
+        }
+      }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-grid.is-wallet-stack .card-item-wrapper,
+  .card-flip-list-enter-active,
+  .card-flip-list-leave-active,
+  .card-flip-list-move {
+    transition: none !important;
   }
 }
 
@@ -802,6 +1060,86 @@ defineExpose({
         background-color: var(--cl-accent) !important;
         border-color: var(--cl-accent) !important;
       }
+    }
+  }
+
+  &.is-drop-target::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 22px;
+    border: 2px dashed var(--cl-accent);
+    pointer-events: none;
+    z-index: 14;
+  }
+
+  &.is-dragging-source {
+    opacity: 0.62;
+  }
+
+  .card-reorder-overlay {
+    position: absolute;
+    left: 14px;
+    bottom: 58px;
+    z-index: 11;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 4px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+
+    .reorder-mini-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 700;
+      width: 22px;
+      height: 20px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+
+      &:hover,
+      &:focus-visible {
+        background: rgba(255, 255, 255, 0.2);
+      }
+    }
+
+    .card-drag-handle {
+      cursor: grab;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+
+      &:active {
+        cursor: grabbing;
+      }
+    }
+  }
+
+  &:hover,
+  &:focus-within {
+    .card-reorder-overlay {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    .card-reorder-overlay {
+      opacity: 0.92;
+      pointer-events: auto;
     }
   }
 

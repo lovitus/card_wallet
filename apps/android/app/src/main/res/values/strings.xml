@@ -96,6 +96,14 @@
     <string name="sort_interest_asc">Interest-free days: shortest first</string>
     <string name="sort_modified">Recently modified</string>
     <string name="sort_bank">Bank name</string>
+    <string name="sort_manual">Manual order (default)</string>
+    <string name="sort_added_desc">Added time: newest first</string>
+    <string name="sort_added_asc">Added time: oldest first</string>
+    <string name="sort_country_asc">By country / region</string>
+    <string name="sort_fee_desc">Annual fee: high to low</string>
+    <string name="sort_fee_asc">Annual fee: low to high</string>
+    <string name="sort_expiry_asc">Expiry date: soonest first</string>
+    <string name="sort_expiry_desc">Expiry date: latest first</string>
     <string name="wallet_image_import_error">Add up to 20 images per card, with each original up to 10 MB. New images are compressed; existing images are unchanged.</string>
     <string name="local_cards_loading">Loading cards from this device…</string>
     <string name="local_cards_load_error">Cards could not be loaded. Your saved data is unchanged. Please try again.</string>

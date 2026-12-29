@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
-import { usePagedCards } from './usePagedCards'
+import { usePagedCards, withPreservedPage } from './usePagedCards'
 const scopes = []
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); localStorage.clear(); vi.restoreAllMocks() })
 const make = (size = 50, key = 'walletTablePageSize') => {
@@ -33,6 +33,20 @@ describe('card page sizes and result changes', () => {
     const view = make(); view.page.value = 2
     view.cards.value = view.cards.value.map(card => ({ ...card, alias: 'Updated' }))
     expect(view.page.value).toBe(2)
+  })
+  it('keeps the current page during an in-page item action while still resetting when filtered count changes', async () => {
+    const view = make(20); view.page.value = 2
+    await withPreservedPage(async () => {
+      const reordered = [...view.cards.value]
+      const [starred] = reordered.splice(20, 1)
+      reordered.unshift(starred)
+      view.cards.value = reordered
+    })
+    expect(view.page.value).toBe(2)
+    await withPreservedPage(async () => {
+      view.cards.value = view.cards.value.slice(0, 1)
+    })
+    expect(view.page.value).toBe(1)
   })
   it('handles empty results and keeps card-view preferences separate', () => {
     localStorage.setItem('walletTablePageSize', '200')

@@ -1,7 +1,12 @@
 package com.example.creditcard.ui.wallet
 
+import android.graphics.Bitmap
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -16,7 +21,8 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +34,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -47,8 +55,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.creditcard.R
 import com.example.creditcard.data.SharedCard
+import com.example.creditcard.utils.CardImageCodec
+import com.example.creditcard.utils.WalletFormatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** 单按钮视图切换（卡面堆叠 <-> 简洁列表），更节省移动端横向空间。 */
+/** 单按钮视图切换（卡面 <-> 简洁列表），更节省移动端横向空间。 */
 @Composable
 internal fun WalletViewModeButton(
     isList: Boolean,
@@ -96,9 +108,9 @@ internal fun WalletFavoritesChip(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = if (selected) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -117,6 +129,75 @@ internal fun WalletFavoritesChip(
     }
 }
 
+/** 初始扫描快捷筛选胶囊（仅在卡包存在初始扫描卡片时嵌入单行筛选栏）。 */
+@Composable
+internal fun WalletInitialScanFilterChip(
+    selected: Boolean,
+    count: Int,
+    onSelectedChange: (Boolean) -> Unit
+) {
+    val activeBg = Color(0xFFD97706)
+    Surface(
+        onClick = { onSelectedChange(!selected) },
+        modifier = Modifier
+            .height(34.dp)
+            .semantics { this.selected = selected }
+            .testTag("wallet_initial_scan_filter"),
+        shape = CircleShape,
+        color = if (selected) activeBg else activeBg.copy(alpha = 0.12f),
+        border = BorderStroke(
+            1.dp,
+            if (selected) activeBg else activeBg.copy(alpha = 0.42f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DocumentScanner,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = if (selected) Color.White else activeBg
+            )
+            Text(
+                text = stringResource(R.string.wallet_initial_scan_filter, count),
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color.White else activeBg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+internal fun WalletInitialScanBadge(
+    onCard: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (onCard) Color(0xE6F59E0B) else Color(0x24D97706)
+    val fg = if (onCard) Color(0xFF1C1917) else Color(0xFFD97706)
+    Surface(
+        modifier = modifier.testTag("wallet_initial_scan_badge"),
+        shape = CircleShape,
+        color = bg,
+        border = if (onCard) null else BorderStroke(0.8.dp, Color(0x66D97706))
+    ) {
+        Text(
+            text = stringResource(R.string.wallet_initial_scan_badge),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = fg,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
+    }
+}
+
 @Composable
 internal fun WalletFavoriteButton(
     favorite: Boolean,
@@ -129,7 +210,7 @@ internal fun WalletFavoriteButton(
         onCheckedChange = { onClick() },
         modifier = Modifier.size(40.dp),
         colors = IconButtonDefaults.iconToggleButtonColors(
-            contentColor = if (onCard) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+            contentColor = if (onCard) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
             checkedContentColor = if (onCard) Color(0xFFFDE047) else Color(0xFFEAB308)
         )
     ) {
@@ -207,7 +288,6 @@ internal fun WalletNetworkLogo(
 
 /**
  * 精致金属拉丝 EMV 6 触点芯片 + 非接闪付波纹微标。
- * 自动根据卡面气质区分香槟金与冷铂金两种金属光泽。
  */
 @Composable
 internal fun WalletMetalEmvChip(
@@ -217,13 +297,13 @@ internal fun WalletMetalEmvChip(
 ) {
     val stops = remember(platinum) {
         if (platinum) {
-            listOf(Color(0xFFF1F5F9), Color(0xFFCBD5E1), Color(0xFFE2E8F0), Color(0xFF94A3B8))
+            listOf(Color(0xFFF8FAFC), Color(0xFFCBD5E1), Color(0xFFE2E8F0), Color(0xFF94A3B8))
         } else {
-            listOf(Color(0xFFF3E3B3), Color(0xFFD5B567), Color(0xFFEFE0B0), Color(0xFFB38E40))
+            listOf(Color(0xFFF5E6BA), Color(0xFFD6B668), Color(0xFFF0E1B2), Color(0xFFB38E40))
         }
     }
     val lineColor = if (platinum) Color(0x7A334155) else Color(0x7A5C4212)
-    val rimColor = if (platinum) Color(0x8CFFFFFF) else Color(0x8CFFF4D2)
+    val rimColor = if (platinum) Color(0x99FFFFFF) else Color(0x99FFF4D2)
 
     Row(
         modifier = modifier.testTag("wallet_card_chip"),
@@ -242,21 +322,18 @@ internal fun WalletMetalEmvChip(
             val h = size.height
             val sw = 0.9.dp.toPx()
 
-            // 左右电极竖线
             drawLine(lineColor, Offset(w * 0.34f, 0f), Offset(w * 0.34f, h * 0.36f), sw)
             drawLine(lineColor, Offset(w * 0.34f, h * 0.64f), Offset(w * 0.34f, h), sw)
             drawLine(lineColor, Offset(w * 0.66f, 0f), Offset(w * 0.66f, h * 0.36f), sw)
             drawLine(lineColor, Offset(w * 0.66f, h * 0.64f), Offset(w * 0.66f, h), sw)
 
-            // 两侧水平分叉线
             drawLine(lineColor, Offset(0f, h * 0.36f), Offset(w * 0.40f, h * 0.36f), sw)
             drawLine(lineColor, Offset(0f, h * 0.64f), Offset(w * 0.40f, h * 0.64f), sw)
             drawLine(lineColor, Offset(w * 0.60f, h * 0.36f), Offset(w, h * 0.36f), sw)
             drawLine(lineColor, Offset(w * 0.60f, h * 0.64f), Offset(w, h * 0.64f), sw)
 
-            // 中心微处理器接触核心
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.14f),
+                color = Color.White.copy(alpha = 0.16f),
                 topLeft = Offset(w * 0.40f, h * 0.28f),
                 size = Size(w * 0.20f, h * 0.44f),
                 cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
@@ -275,7 +352,7 @@ internal fun WalletMetalEmvChip(
         if (showContactless) {
             Canvas(modifier = Modifier.size(16.dp)) {
                 val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                val waveColor = Color.White.copy(alpha = 0.66f)
+                val waveColor = Color.White.copy(alpha = 0.70f)
                 val centerY = size.height / 2f
                 listOf(0.26f, 0.46f, 0.68f).forEach { ratio ->
                     val r = size.width * ratio
@@ -294,7 +371,6 @@ internal fun WalletMetalEmvChip(
     }
 }
 
-/** 丝滑环形倒计时指示器，内嵌于按钮图标位，零布局跳动。 */
 @Composable
 internal fun WalletCountdownRing(
     progress: Float,
@@ -336,7 +412,6 @@ internal fun WalletCountdownRing(
     }
 }
 
-/** 每秒平滑推进的倒计时环：仅在秒数变化时插值，既避免 20Hz 整页重组，也不会阻塞测试时钟。 */
 @Composable
 internal fun WalletAnimatedCountdownRing(
     remainingSeconds: Int,
@@ -384,13 +459,15 @@ internal fun WalletAnimatedCountdownRing(
     }
 }
 
-/** The lower extension is decoration only. It fills the next card's two top corners. */
+/** Apple Wallet 实体层叠卡槽：下方卡片无缝衔接到当前卡面圆角底部，呈现真实皮夹抽卡景深。 */
 private fun Modifier.walletStackOverlap(enabled: Boolean): Modifier = if (!enabled) this else layout { measurable, constraints ->
     val item = measurable.measure(constraints)
-    layout(item.width, (item.height - 18.dp.roundToPx()).coerceAtLeast(0)) { item.placeRelative(0, 0) }
+    layout(item.width, (item.height - 22.dp.roundToPx()).coerceAtLeast(0)) { item.placeRelative(0, 0) }
 }
 
-/** 极简高质感实体卡面，支持堆叠折叠、自定义金属芯片与详情页防窥展开。 */
+/**
+ * Apple Card / Apple Wallet 质感实体卡面（支持堆叠露头、3D 正反面翻转、用户裁切正反面实拍图贴面与「初始扫描」徽章）。
+ */
 @Composable
 internal fun WalletCardFace(
     card: SharedCard,
@@ -401,159 +478,641 @@ internal fun WalletCardFace(
     collapsed: Boolean = false,
     showChip: Boolean = true,
     revealNumber: Boolean = false,
+    showBackFace: Boolean = false,
+    revealCvv: Boolean = false,
+    reorderMode: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val issuer = remember(card.bank, card.country) { WalletLogoCatalog.match(card.bank, card.country) }
     val bank = remember(card.bank) { WalletBank.fromName(card.bank) }
     val network = remember(card.cardNumber, card.level) { WalletNetwork.fromCard(card.cardNumber, card.level) }
-    val bankName = card.bank.ifBlank { stringResource(R.string.bank_unset) }
+    val fallbackBankLabel = stringResource(
+        if (card.isInitialScan) R.string.wallet_initial_scan_pending_bank else R.string.bank_unset
+    )
+    val bankName = card.bank.ifBlank { fallbackBankLabel }
     val cardName = card.alias.ifBlank { bankName }
     val category = stringResource(if (card.cardCategory == "debit") R.string.debit_cards else R.string.credit_cards)
     val accent = Color(issuer?.accent ?: bank.accent)
     val platinumChip = remember(accent) { accent.luminance() > 0.14f && accent.red - accent.blue < 0.18f }
-    val brush = remember(accent) {
+
+    // Apple Card 风格多段拉丝金属高光渐变与玻璃倒角边框
+    val metallicBrush = remember(accent) {
         Brush.linearGradient(
-            listOf(
-                lerp(accent, Color.Black, 0.08f),
+            colors = listOf(
+                lerp(accent, Color.White, 0.18f),
                 accent,
-                lerp(accent, Color.White, 0.10f)
+                lerp(accent, Color.Black, 0.16f),
+                lerp(accent, Color.White, 0.08f)
+            ),
+            start = Offset(0f, 0f),
+            end = Offset(900f, 620f)
+        )
+    }
+    val rimBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.14f),
+                Color.Black.copy(alpha = 0.18f)
             )
         )
     }
     val shape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (collapsed) 0.dp else 20.dp,
-        bottomEnd = if (collapsed) 0.dp else 20.dp
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomStart = if (collapsed) 0.dp else 22.dp,
+        bottomEnd = if (collapsed) 0.dp else 22.dp
     )
     val digits = remember(card.cardNumber) { card.cardNumber.filter { it in '0'..'9' } }
     val displayNumber = if (revealNumber && digits.isNotEmpty()) {
-        digits.chunked(4).joinToString(" ")
+        WalletFormatters.formatSpacingCardNumber(digits, " ")
     } else {
         "••••  ••••  ${walletLastFour(card.cardNumber)}"
     }
+
+    val frontAsset = remember(card.cardImages) { card.cardImages.firstOrNull { it.side == "front" } }
+    val backAsset = remember(card.cardImages) { card.cardImages.firstOrNull { it.side == "back" } }
+    val targetAsset = if (!collapsed && showBackFace) backAsset else if (!collapsed) frontAsset else null
+    val customFaceBitmap by produceState<Bitmap?>(initialValue = null, targetAsset?.id, targetAsset?.data) {
+        value = if (targetAsset == null) null else withContext(Dispatchers.Default) {
+            CardImageCodec.decodeThumbnail(targetAsset, maxEdgePx = 1024)
+        }
+    }
+
+    val flipRotation by animateFloatAsState(
+        targetValue = if (!collapsed && showBackFace) 180f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "card_face_flip"
+    )
+    val showingBackContent = flipRotation > 90f
+    val density = LocalDensity.current.density
 
     Surface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .walletStackOverlap(collapsed)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .graphicsLayer {
+                if (!collapsed && flipRotation > 0f) {
+                    rotationY = flipRotation
+                    cameraDistance = 14f * density
+                }
+            }
             .testTag("wallet_card_${card.id}")
             .semantics { if (selectionMode) this.selected = selected },
         shape = shape,
         color = Color.Transparent,
         contentColor = Color.White,
-        shadowElevation = if (collapsed) 2.dp else 6.dp,
+        shadowElevation = if (collapsed) 4.dp else 10.dp,
         border = if (selected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            BorderStroke(2.2.dp, MaterialTheme.colorScheme.primary)
         } else {
-            BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+            BorderStroke(0.9.dp, rimBrush)
         }
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().background(brush)) {
-            // 柔和右上角微光层
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    if (showingBackContent) rotationY = 180f
+                }
+                .background(metallicBrush)
+        ) {
+            // Apple Card 钛金属斜向丝光与顶部漫反射光晕
             Canvas(Modifier.matchParentSize()) {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.14f),
-                        radius = size.width * 0.58f
+                        colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(size.width * 0.16f, size.height * 0.08f),
+                        radius = size.width * 0.65f
                     ),
-                    radius = size.width * 0.58f,
-                    center = Offset(size.width * 0.86f, size.height * 0.14f)
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.16f, size.height * 0.08f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.18f),
+                        radius = size.width * 0.50f
+                    ),
+                    radius = size.width * 0.50f,
+                    center = Offset(size.width * 0.88f, size.height * 0.18f)
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.22f),
+                    start = Offset(size.width * 0.05f, 1.dp.toPx()),
+                    end = Offset(size.width * 0.95f, 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
                 )
             }
+
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val faceHeight = maxOf(maxWidth / 1.586f, (176f * fontScale).dp)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (collapsed) Modifier else Modifier.height(faceHeight))
-                    .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = if (collapsed) 26.dp else 16.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    WalletBankLogo(issuer, bankName, onCard = true)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = bankName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            val faceHeight = maxOf(maxWidth / 1.586f, (182f * fontScale).dp)
+
+            if (!collapsed && showingBackContent) {
+                // ================= 实体卡背面（用户裁切背面图 或 Apple Wallet 磁条签名背面） =================
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(faceHeight)
+                ) {
+                    val bmp = customFaceBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = stringResource(R.string.wallet_card_face_back),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.22f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.42f)
+                                        )
+                                    )
+                                )
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomBetweenRowAlignment)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = card.alias.ifBlank { category },
-                                modifier = Modifier.weight(1f, fill = false),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = bankName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
                             )
-                            if (collapsed) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.52f)
+                            ) {
                                 Text(
-                                    text = " · ${walletLastFour(card.cardNumber)}",
+                                    text = stringResource(R.string.wallet_card_face_back),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = 16.dp)
+                        ) {
+                            Spacer(Modifier.height(6.dp))
+                            // 高仿真哑光黑磁条
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF090D16))
+                                        )
+                                    )
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            // 签名条 + CVV 防窥核验框
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xFFE2E8F0), Color(0xFFF8FAFC), Color(0xFFCBD5E1))
+                                            )
+                                        )
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = card.alias.ifBlank { bankName },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF475569),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val cvvText = when {
+                                        card.cvv.isBlank() -> "--"
+                                        revealCvv -> card.cvv
+                                        else -> "•••"
+                                    }
+                                    Text(
+                                        text = "CVV $cvvText",
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val regionBadge = listOf(card.country.trim(), card.type.trim())
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" · ")
+                                    .ifEmpty { category }
+                                Text(
+                                    text = "$bankName · $regionBadge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.84f),
                                     maxLines = 1,
-                                    softWrap = false
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                WalletNetworkLogo(network, onCard = true, width = 40.dp, height = 22.dp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // ================= 实体卡正面（用户裁切正面实拍图 或 矢量金属卡面） =================
+                val frontBmp = if (!collapsed) customFaceBitmap else null
+                if (frontBmp != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(faceHeight)
+                    ) {
+                        Image(
+                            bitmap = frontBmp.asImageBitmap(),
+                            contentDescription = cardName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.34f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.48f)
+                                        )
+                                    )
+                                )
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 8.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (card.isInitialScan) {
+                                WalletInitialScanBadge(onCard = true)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (reorderMode) {
+                                WalletReorderButtons(
+                                    canMoveUp = canMoveUp,
+                                    canMoveDown = canMoveDown,
+                                    onMoveUp = onMoveUp,
+                                    onMoveDown = onMoveDown,
+                                    onCard = true
+                                )
+                            } else if (selectionMode) {
+                                Icon(
+                                    imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = stringResource(if (selected) R.string.selected else R.string.not_selected),
+                                    modifier = Modifier.padding(10.dp).size(22.dp)
+                                )
+                            } else {
+                                WalletFavoriteButton(favorite, cardName, onFavoriteClick, onCard = true)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = cardName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (revealNumber && digits.isNotEmpty()) displayNumber else "•••• ${walletLastFour(card.cardNumber)}",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (collapsed) Modifier else Modifier.height(faceHeight))
+                            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = if (collapsed) 30.dp else 16.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            WalletBankLogo(issuer, bankName, onCard = true)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = bankName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (card.isInitialScan) {
+                                        WalletInitialScanBadge(onCard = true)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = card.alias.ifBlank { category },
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (collapsed) {
+                                        Text(
+                                            text = " · ${walletLastFour(card.cardNumber)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            WalletNetworkLogo(network, onCard = true)
+                            when {
+                                reorderMode -> {
+                                    WalletReorderButtons(
+                                        canMoveUp = canMoveUp,
+                                        canMoveDown = canMoveDown,
+                                        onMoveUp = onMoveUp,
+                                        onMoveDown = onMoveDown,
+                                        onCard = true
+                                    )
+                                }
+                                selectionMode -> {
+                                    Icon(
+                                        imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = stringResource(if (selected) R.string.selected else R.string.not_selected),
+                                        modifier = Modifier.padding(10.dp).size(22.dp)
+                                    )
+                                }
+                                else -> {
+                                    WalletFavoriteButton(favorite, cardName, onFavoriteClick, onCard = true)
+                                }
+                            }
+                        }
+                        if (!collapsed) {
+                            Spacer(Modifier.weight(1f))
+                            if (showChip) {
+                                WalletMetalEmvChip(
+                                    platinum = platinumChip,
+                                    modifier = Modifier.padding(start = 2.dp, bottom = 10.dp)
+                                )
+                            }
+                            Text(
+                                text = displayNumber,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = if (revealNumber) 0.5.sp else 1.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 2.dp, end = 6.dp)
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 2.dp, end = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val metaLeft = listOfNotNull(
+                                    category,
+                                    card.country.trim().takeIf { it.isNotEmpty() }
+                                ).joinToString(" · ")
+                                Text(
+                                    text = metaLeft,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.wallet_card_expiry_prefix, card.valid.ifBlank { "--/--" }),
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.88f)
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    WalletNetworkLogo(network, onCard = true)
-                    if (selectionMode) {
-                        Icon(
-                            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                            contentDescription = stringResource(if (selected) R.string.selected else R.string.not_selected),
-                            modifier = Modifier.padding(10.dp).size(22.dp)
-                        )
-                    } else {
-                        WalletFavoriteButton(favorite, cardName, onFavoriteClick, onCard = true)
-                    }
-                }
-                if (!collapsed) {
-                    Spacer(Modifier.weight(1f))
-                    if (showChip) {
-                        WalletMetalEmvChip(
-                            platinum = platinumChip,
-                            modifier = Modifier.padding(start = 2.dp, bottom = 10.dp)
-                        )
-                    }
-                    Text(
-                        text = displayNumber,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = if (revealNumber) 0.5.sp else 1.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 2.dp, end = 6.dp)
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 2.dp, end = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = category,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Text(
-                            text = stringResource(R.string.wallet_card_expiry_prefix, card.valid.ifBlank { "--/--" }),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
                 }
             }
+        }
+    }
+}
+
+private val Alignment.Companion.BottomBetweenRowAlignment: Alignment
+    get() = Alignment.BottomCenter
+
+/** Apple Wallet 展开态卡面底部快捷操作胶囊（正反面翻转 / 查看详情 / 编辑补全）。 */
+@Composable
+internal fun WalletExpandedCardActionBar(
+    showingBack: Boolean,
+    isInitialScan: Boolean,
+    onToggleFlip: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onEditCard: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onToggleFlip,
+            modifier = Modifier.weight(1f).height(36.dp).testTag("wallet_card_flip_btn"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FlipCameraAndroid,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = stringResource(if (showingBack) R.string.wallet_card_flip_to_front else R.string.wallet_card_flip_to_back),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
+
+        if (isInitialScan) {
+            Surface(
+                onClick = onEditCard,
+                modifier = Modifier.weight(1f).height(36.dp),
+                shape = CircleShape,
+                color = Color(0xFFD97706)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EditNote,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.wallet_initial_scan_complete_btn),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Surface(
+            onClick = onOpenDetails,
+            modifier = Modifier.weight(1f).height(36.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.wallet_card_open_details),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WalletReorderButtons(
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onCard: Boolean
+) {
+    val tint = if (onCard) Color.White else MaterialTheme.colorScheme.onSurface
+    val disabledTint = tint.copy(alpha = 0.30f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = onMoveUp,
+            enabled = canMoveUp,
+            modifier = Modifier.size(34.dp).testTag("wallet_reorder_up")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = stringResource(R.string.wallet_reorder_move_up),
+                tint = if (canMoveUp) tint else disabledTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(
+            onClick = onMoveDown,
+            enabled = canMoveDown,
+            modifier = Modifier.size(34.dp).testTag("wallet_reorder_down")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.wallet_reorder_move_down),
+                tint = if (canMoveDown) tint else disabledTint,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -565,13 +1124,21 @@ internal fun WalletListRow(
     onFavoriteClick: () -> Unit,
     selectionMode: Boolean = false,
     selected: Boolean = false,
+    reorderMode: Boolean = false,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
     first: Boolean = true,
     last: Boolean = true,
     onClick: () -> Unit
 ) {
     val issuer = remember(card.bank, card.country) { WalletLogoCatalog.match(card.bank, card.country) }
     val network = remember(card.cardNumber, card.level) { WalletNetwork.fromCard(card.cardNumber, card.level) }
-    val bankName = card.bank.ifBlank { stringResource(R.string.bank_unset) }
+    val fallbackBankLabel = stringResource(
+        if (card.isInitialScan) R.string.wallet_initial_scan_pending_bank else R.string.bank_unset
+    )
+    val bankName = card.bank.ifBlank { fallbackBankLabel }
     val cardName = card.alias.ifBlank { bankName }
     val shape = RoundedCornerShape(
         topStart = if (first) 20.dp else 0.dp,
@@ -613,13 +1180,22 @@ internal fun WalletListRow(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = cardName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = cardName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (card.isInitialScan) {
+                            WalletInitialScanBadge(onCard = false)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = bankName,
@@ -640,15 +1216,27 @@ internal fun WalletListRow(
                 }
                 Spacer(Modifier.width(8.dp))
                 WalletNetworkLogo(network, onCard = false, width = 40.dp, height = 22.dp)
-                if (selectionMode) {
-                    Icon(
-                        imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = stringResource(if (selected) R.string.selected else R.string.not_selected),
-                        modifier = Modifier.padding(10.dp).size(22.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                } else {
-                    WalletFavoriteButton(favorite, cardName, onFavoriteClick)
+                when {
+                    reorderMode -> {
+                        WalletReorderButtons(
+                            canMoveUp = canMoveUp,
+                            canMoveDown = canMoveDown,
+                            onMoveUp = onMoveUp,
+                            onMoveDown = onMoveDown,
+                            onCard = false
+                        )
+                    }
+                    selectionMode -> {
+                        Icon(
+                            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = stringResource(if (selected) R.string.selected else R.string.not_selected),
+                            modifier = Modifier.padding(10.dp).size(22.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    else -> {
+                        WalletFavoriteButton(favorite, cardName, onFavoriteClick)
+                    }
                 }
             }
             if (!last) {

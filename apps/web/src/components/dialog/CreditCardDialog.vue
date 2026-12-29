@@ -18,15 +18,23 @@
             </svg>
           </div>
           <div class="cc-editor-header-text">
-            <h3 class="cc-editor-title">{{ mode === 'edit' ? '编辑卡片' : '添加卡片' }}</h3>
-            <p class="cc-editor-subtitle">左侧实时预览卡面，按右侧分类快速录入。</p>
+            <div class="cc-editor-title-row">
+              <h3 class="cc-editor-title">{{ mode === 'edit' ? t('编辑卡片', 'Edit Card') : t('添加卡片', 'Add Card') }}</h3>
+              <span v-if="formData.isInitialScan" class="cc-initial-scan-chip">{{ t('初始扫描 · 待补全', 'Initial Scan') }}</span>
+            </div>
+            <p class="cc-editor-subtitle">{{ t('左侧实时预览卡面，按右侧分类快速录入，支持扫描识卡与正背面裁剪。', 'Live card preview on the left; scan or crop front/back card faces.') }}</p>
           </div>
         </div>
-        <button type="button" class="cc-editor-close" aria-label="关闭" @click="close">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
-          </svg>
-        </button>
+        <div class="cc-editor-header-actions">
+          <el-button size="small" type="primary" plain @click="inlineScanVisible = true">
+            {{ t('扫描填表', 'Scan Card') }}
+          </el-button>
+          <button type="button" class="cc-editor-close" :aria-label="t('关闭', 'Close')" @click="close">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
       </div>
     </template>
 
@@ -38,7 +46,14 @@
       <div class="cc-editor-body">
         <!-- 左侧实时卡面预览与分类导航栏 -->
         <aside class="cc-editor-rail">
-          <div class="cc-preview-card" :class="{ 'is-debit': !isCreditCard }">
+          <div class="cc-preview-card" :class="{ 'is-debit': !isCreditCard, 'has-front-photo': Boolean(previewFrontImageSrc) }">
+            <img
+              v-if="previewFrontImageSrc"
+              :src="previewFrontImageSrc"
+              :alt="t('卡片正面预览', 'Front card preview')"
+              class="cc-preview-photo-bg"
+              draggable="false"
+            />
             <div class="cc-preview-rings" aria-hidden="true">
               <span class="ring-a"></span>
               <span class="ring-b"></span>
@@ -266,6 +281,9 @@
                     />
                   </template>
                 </el-input>
+                <p v-if="duplicateCardWarning" class="cc-dup-warning" role="status">
+                  {{ duplicateCardWarning }}
+                </p>
               </el-form-item>
 
               <div class="cc-grid cc-grid-3-mixed">
@@ -603,9 +621,11 @@
                 </div>
                 <div class="cc-media-header-right">
                   <span v-if="formData.cardImages?.length" class="cc-media-count">
-                    {{ formData.cardImages.length }} 张 · {{ formatFileSize(cardImagesTotalSize) }}
+                    {{ formData.cardImages.length }} {{ t('张', 'imgs') }} · {{ formatByteSize(cardImagesTotalSize) }}
                   </span>
-                  <el-button size="small" type="primary" plain @click="triggerImagePicker">添加图片</el-button>
+                  <el-button size="small" plain @click="triggerCropUpload('front')">{{ t('裁剪设为正面', 'Crop Front') }}</el-button>
+                  <el-button size="small" plain @click="triggerCropUpload('back')">{{ t('裁剪设为背面', 'Crop Back') }}</el-button>
+                  <el-button size="small" type="primary" plain @click="triggerImagePicker">{{ t('添加图片', 'Add Photo') }}</el-button>
                 </div>
               </div>
 
@@ -617,24 +637,61 @@
                 class="card-media-input"
                 @change="handleCardImageInput"
               />
+              <input
+                ref="cropFileInputRef"
+                type="file"
+                accept="image/*"
+                class="card-media-input"
+                @change="handleCropFilePicked"
+              />
 
               <div v-if="formData.cardImages?.length" class="card-media-grid">
                 <div
                   v-for="image in formData.cardImages"
                   :key="image.id"
                   class="card-media-item"
+                  :class="{ 'is-front-face': image.side === 'front', 'is-back-face': image.side === 'back' }"
                 >
-                  <img v-if="resolveCardImageSrc(image)" :src="resolveCardImageSrc(image)" :alt="cardImageLabel(image)" />
+                  <div class="card-media-thumb">
+                    <img v-if="resolveCardImageSrc(image)" :src="resolveCardImageSrc(image)" :alt="cardImageLabel(image)" />
+                    <span v-if="image.side === 'front'" class="card-side-badge is-front">{{ t('正面', 'Front') }}</span>
+                    <span v-else-if="image.side === 'back'" class="card-side-badge is-back">{{ t('背面', 'Back') }}</span>
+                  </div>
                   <div class="card-media-meta">
                     <div class="card-media-meta-text">
                       <span>{{ cardImageLabel(image) }}</span>
-                      <small>{{ formatFileSize(dataUrlByteSize(image.data)) }} · {{ formatImageUploadTime(image.createdAt) }}</small>
+                      <small>{{ formatByteSize(dataUrlByteSize(image.data)) }} · {{ formatImageUploadTime(image.createdAt) }}</small>
                     </div>
-                    <el-button text type="danger" size="small" @click="removeCardImage(image.id)">移除</el-button>
+                    <el-button text type="danger" size="small" @click="removeCardImage(image.id)">{{ t('移除', 'Remove') }}</el-button>
+                  </div>
+                  <div class="card-media-side-actions">
+                    <button
+                      type="button"
+                      class="card-side-btn"
+                      :class="{ active: image.side === 'front' }"
+                      @click="toggleImageSide(image.id, 'front')"
+                    >
+                      {{ t('正面', 'Front') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="card-side-btn"
+                      :class="{ active: image.side === 'back' }"
+                      @click="toggleImageSide(image.id, 'back')"
+                    >
+                      {{ t('背面', 'Back') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="card-side-btn"
+                      @click="openCropperForExisting(image)"
+                    >
+                      {{ t('裁剪', 'Crop') }}
+                    </button>
                   </div>
                 </div>
               </div>
-              <p v-else class="cc-media-empty">可添加实体卡照片或权益截图，开启 WebDAV 同步后其他设备也可查看。</p>
+              <p v-else class="cc-media-empty">{{ t('可添加实体卡照片或裁剪设置为卡面正/背面，开启 WebDAV 同步后跨设备均可展示。', 'Add photos or crop Front/Back card faces; synced across devices via WebDAV.') }}</p>
             </section>
           </div>
         </div>
@@ -654,29 +711,69 @@
           </span>
         </div>
         <div class="cc-footer-actions">
-          <el-button v-if="activeSectionIndex > 0" @click="goPrevSection">上一步</el-button>
-          <el-button v-if="activeSectionIndex < visibleSections.length - 1" @click="goNextSection">下一步</el-button>
-          <el-button @click="handleCancel">取消</el-button>
-          <el-button type="primary" @click="handleSubmit">保存卡片</el-button>
+          <el-button v-if="activeSectionIndex > 0" @click="goPrevSection">{{ t('上一步', 'Previous') }}</el-button>
+          <el-button v-if="activeSectionIndex < visibleSections.length - 1" @click="goNextSection">{{ t('下一步', 'Next') }}</el-button>
+          <el-button @click="handleCancel">{{ t('取消', 'Cancel') }}</el-button>
+          <el-button
+            v-if="formData.isInitialScan && missingRequiredItems.length > 0"
+            type="warning"
+            plain
+            @click="handleSaveInitialDraft"
+          >
+            {{ t('保留初始扫描暂存', 'Save Initial Scan Draft') }}
+          </el-button>
+          <el-button type="primary" @click="handleSubmit">{{ t('保存卡片', 'Save Card') }}</el-button>
         </div>
       </div>
     </template>
+
+    <CardImageCropDialog
+      v-if="cropDialogState.visible"
+      v-model:visible="cropDialogState.visible"
+      :image-src="cropDialogState.src"
+      :initial-side="cropDialogState.side"
+      :image-name="cropDialogState.name"
+      @cropped="handleImageCropped"
+    />
+
+    <CardScanDialog
+      v-if="inlineScanVisible"
+      v-model:visible="inlineScanVisible"
+      :existing-cards="existingCards"
+      :exclude-card-id="formData.id || ''"
+      embedded-in-editor
+      @apply-to-editor="handleInlineScanApplied"
+    />
   </el-dialog>
 </template>
 
 <script>
 import { canAppendImages, importCardImage } from '@/utils/cardImageImport'
-import { resolveCardImageSrc, cardImageLabel } from '@/utils/cardImageDisplay'
+import {
+  assignCardImageSide,
+  cardImageLabel,
+  dataUrlByteSize,
+  findCardImageBySide,
+  formatByteSize,
+  formatImageUploadTime,
+  normalizeCardImages,
+  resolveCardImageSrc,
+  upsertCardSideImage
+} from '@/utils/cardImageDisplay'
 import { existingSharedLimitCard as findSharedLimitCard } from '@/utils/cardMetrics'
 import { cardOrganization } from '@/utils/cardBrand'
+import { findDuplicateCardsByNumber } from '@/utils/cardReminderRules'
 import { ref, computed, watch, inject, unref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { creditCardOptions } from '@/config/creditCardOptions'
 import { useAutoLock } from '@/composables/useAutoLock'
-import { formatTimestampForDateInput, timestampFromDateInput } from '@/utils/cardTimestamp'
+import { useLocale } from '@/composables/useLocale'
+import { formatTimestampForDateInput, nowCardTimestamp, timestampFromDateInput } from '@/utils/cardTimestamp'
 import { normalizeCardLevel } from '@/config/referenceData'
-import { matchIssuer } from '@/utils/walletLogoCatalog'
+import { buildBankSelectOption } from '@/utils/walletLogoCatalog'
 import WalletBrandMark from '@/components/common/WalletBrandMark.vue'
+import CardImageCropDialog from './CardImageCropDialog.vue'
+import CardScanDialog from './CardScanDialog.vue'
 
 const validateCardNumber = (rule, value, callback) => {
   if (!value) return callback(new Error('请输入卡号'))
@@ -731,7 +828,9 @@ function validateOptionalAmount(rule, value, callback) {
 export default {
   name: 'CreditCardDialog',
   components: {
-    WalletBrandMark
+    WalletBrandMark,
+    CardImageCropDialog,
+    CardScanDialog
   },
   props: {
     visible: {
@@ -756,10 +855,21 @@ export default {
   setup(props, { emit }) {
     const formRef = ref(null)
     const imageInputRef = ref(null)
+    const cropFileInputRef = ref(null)
     const activeSection = ref('basic')
     const validationHint = ref('')
+    const inlineScanVisible = ref(false)
+    const cropDialogState = ref({
+      visible: false,
+      src: '',
+      side: 'front',
+      name: '',
+      replaceImageId: null
+    })
+    let pendingCropSide = 'front'
     const providedAutoLock = inject('autoLock', null)
     const { isLocked } = providedAutoLock || useAutoLock()
+    const { t } = inject('locale', null) || useLocale()
 
     const cardNumberReadOnly = ref(true)
     const cvvReadOnly = ref(true)
@@ -785,7 +895,10 @@ export default {
       remark: '',
       cardImages: [],
       isSharedLimit: true,
-      billingDaySpendingToNextBill: true
+      billingDaySpendingToNextBill: true,
+      isInitialScan: false,
+      createdAt: null,
+      sortOrder: null
     })
 
     const formData = ref(createEmptyForm())
@@ -962,33 +1075,59 @@ export default {
       }
     }
 
+    const previewFrontImageSrc = computed(() => findCardImageBySide(formData.value.cardImages, 'front')?.src || '')
+
+    const duplicateCards = computed(() =>
+      findDuplicateCardsByNumber(props.existingCards, formData.value.cardNumber, formData.value.id || null)
+    )
+    const duplicateCardWarning = computed(() => {
+      if (duplicateCards.value.length === 0) return ''
+      const names = duplicateCards.value
+        .map(item => `${item.bank || t('未设银行', 'Unknown Bank')} · ${item.alias || t('未命名', 'Unnamed')}`)
+        .join('、')
+      return t(
+        `提示：卡包中已存在相同卡号（${names}），如为双币账户或附属卡可继续保存。`,
+        `Note: A card with this number already exists (${names}). You may still save if intentional.`
+      )
+    })
+
+    const hydrateFormFromData = (rawVal, isEditMode) => {
+      const base = createEmptyForm(rawVal?.cardCategory)
+      if (!rawVal || typeof rawVal !== 'object') return base
+      const data = { ...base, ...JSON.parse(JSON.stringify(rawVal)) }
+      if (data.valid && !/^\d{2}\/\d{2}$/.test(data.valid)) {
+        try {
+          const date = new Date(data.valid)
+          if (!Number.isNaN(date.getTime())) {
+            data.valid = `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getFullYear() % 100).padStart(2, '0')}`
+          }
+        } catch {
+          data.valid = ''
+        }
+      }
+      data.limit = data.limit === '' || data.limit === null || data.limit === undefined ? null : Number(data.limit)
+      data.annualFee = data.annualFee === '' || data.annualFee === null || data.annualFee === undefined ? null : Number(data.annualFee)
+      data.type = data.type || ''
+      data.level = normalizeCardLevel(data.level)
+      data.cardCategory = data.cardCategory === 'debit' ? 'debit' : 'credit'
+      data.isQualified = data.isQualified || ''
+      data.nextAnnualFeeCollectionTime = formatTimestampForDateInput(data.nextAnnualFeeCollectionTime)
+      data.lastTime = formatTimestampForDateInput(data.lastTime)
+      data.accountBillDate = data.accountBillDate ? String(data.accountBillDate) : ''
+      data.dueDate = data.dueDate ? String(data.dueDate) : ''
+      data.cardImages = normalizeCardImages(data.cardImages)
+      data.isInitialScan = data.isInitialScan === true
+      if (!isEditMode) delete data.id
+      return data
+    }
+
     watch(
       () => props.initialData,
       (newVal) => {
         if (props.mode === 'edit' && newVal) {
-          const data = JSON.parse(JSON.stringify(newVal))
-          if (data.valid && !/^\d{2}\/\d{2}$/.test(data.valid)) {
-            try {
-              const date = new Date(data.valid)
-              if (!Number.isNaN(date.getTime())) {
-                data.valid = `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getFullYear() % 100).padStart(2, '0')}`
-              }
-            } catch {
-              data.valid = ''
-            }
-          }
-          data.limit = data.limit === '' || data.limit === null || data.limit === undefined ? null : Number(data.limit)
-          data.annualFee = data.annualFee === '' || data.annualFee === null || data.annualFee === undefined ? null : Number(data.annualFee)
-          data.type = data.type || ''
-          data.level = normalizeCardLevel(data.level)
-          data.cardCategory = data.cardCategory === 'debit' ? 'debit' : 'credit'
-          data.isQualified = data.isQualified || ''
-          data.nextAnnualFeeCollectionTime = formatTimestampForDateInput(data.nextAnnualFeeCollectionTime)
-          data.lastTime = formatTimestampForDateInput(data.lastTime)
-          data.accountBillDate = data.accountBillDate ? String(data.accountBillDate) : ''
-          data.dueDate = data.dueDate ? String(data.dueDate) : ''
-          data.cardImages = normalizeCardImages(data.cardImages)
-          formData.value = data
+          formData.value = hydrateFormFromData(newVal, true)
+        } else if (props.mode === 'add' && newVal && Object.keys(newVal).length > 0) {
+          formData.value = hydrateFormFromData(newVal, false)
         }
       },
       { immediate: true, deep: true }
@@ -1051,11 +1190,13 @@ export default {
         if (newVal) {
           activeSection.value = 'basic'
           if (props.mode === 'add') {
-            formData.value.cardCategory = props.initialData?.cardCategory === 'debit' ? 'debit' : 'credit'
+            formData.value = hydrateFormFromData(props.initialData, false)
           }
           return
         }
 
+        cropDialogState.value.visible = false
+        inlineScanVisible.value = false
         formData.value = createEmptyForm(props.initialData?.cardCategory)
         existingSharedLimitCard.value = null
         if (formRef.value) {
@@ -1098,15 +1239,7 @@ export default {
     const bankOptionItems = computed(() => {
       const dark = isDarkTheme.value
       const country = formData.value.country
-      const base = import.meta.env.BASE_URL
-      return bankOptions.value.map(name => {
-        const issuer = matchIssuer(name, country)
-        return {
-          value: name,
-          label: name,
-          logoSrc: issuer ? `${base}wallet-brands/${issuer.resource}${dark ? '_card' : ''}.webp` : ''
-        }
-      })
+      return bankOptions.value.map(name => buildBankSelectOption(name, { country, dark }))
     })
 
     const currencyOptions = computed(() => {
@@ -1138,62 +1271,96 @@ export default {
       emit('cancel')
     }
 
-    function normalizeCardImages(value) {
-      if (!Array.isArray(value)) return []
-      return value
-        .map((item, index) => {
-          if (typeof item === 'string') {
-            const separatorIndex = item.indexOf(';')
-            return {
-              id: crypto.randomUUID(),
-              mimeType: item.startsWith('data:') && separatorIndex > 5 ? item.slice(5, separatorIndex) : 'image/jpeg',
-              data: item,
-              createdAt: Date.now(),
-              source: 'legacy',
-              name: `card_image_${index + 1}.jpg`
-            }
-          }
-          return {
-            ...item,
-            id: item.id || crypto.randomUUID(),
-            mimeType: item.mimeType || 'image/jpeg',
-            data: item.data || '',
-            createdAt: Number(item.createdAt) || Date.now(),
-            source: item.source || 'web_upload',
-            name: item.name || ''
-          }
-        })
-        .filter(item => item.data)
-    }
-
     const triggerImagePicker = () => {
       imageInputRef.value?.click()
     }
 
-    const dataUrlByteSize = (value) => {
-      const encoded = String(value || '').split('base64,').pop().replace(/\s/g, '')
-      if (!encoded) return 0
-      const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
-      return Math.max(0, Math.floor(encoded.length * 3 / 4) - padding)
+    const triggerCropUpload = (side = 'front') => {
+      if (!canAppendImages(formData.value.cardImages.length, 1)) {
+        ElMessage.error(t('每张卡最多添加20张图片', 'Maximum 20 images per card'))
+        return
+      }
+      pendingCropSide = side === 'back' ? 'back' : 'front'
+      cropFileInputRef.value?.click()
     }
 
-    const formatFileSize = (bytes) => {
-      const value = Math.max(0, Number(bytes) || 0)
-      if (value < 1024) return `${value} B`
-      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-      if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
-      return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`
+    const handleCropFilePicked = (event) => {
+      const file = event.target?.files?.[0]
+      if (event.target) event.target.value = ''
+      if (!file) return
+      const reader = new FileReader()
+      reader.onload = () => {
+        cropDialogState.value = {
+          visible: true,
+          src: String(reader.result || ''),
+          side: pendingCropSide,
+          name: file.name || '',
+          replaceImageId: null
+        }
+      }
+      reader.readAsDataURL(file)
     }
 
-    const formatImageUploadTime = (timestamp) => {
-      const value = Number(timestamp)
-      if (!Number.isFinite(value) || value <= 0) return '未知'
-      const date = new Date(value < 1e12 ? value * 1000 : value)
-      if (Number.isNaN(date.getTime())) return '未知'
-      return date.toLocaleString('zh-CN', {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', hour12: false
-      })
+    const openCropperForExisting = (image) => {
+      const src = resolveCardImageSrc(image)
+      if (!src) return
+      cropDialogState.value = {
+        visible: true,
+        src,
+        side: image.side === 'back' ? 'back' : 'front',
+        name: image.name || '',
+        replaceImageId: image.id
+      }
+    }
+
+    const toggleImageSide = (imageId, side) => {
+      const current = formData.value.cardImages.find(item => item.id === imageId)
+      const nextSide = current?.side === side ? undefined : side
+      formData.value.cardImages = assignCardImageSide(formData.value.cardImages, imageId, nextSide)
+    }
+
+    const handleImageCropped = ({ image, side }) => {
+      const replaceId = cropDialogState.value.replaceImageId
+      const existingTarget = replaceId
+        ? formData.value.cardImages.find(item => item.id === replaceId)
+        : null
+      const switchingOppositeSide = existingTarget?.side && existingTarget.side !== side
+
+      if (replaceId && !switchingOppositeSide) {
+        const replaced = normalizeCardImages(formData.value.cardImages).map(item => {
+          if (item.id === replaceId) return { ...image, id: replaceId, side }
+          if (item.side === side) {
+            const copy = { ...item }
+            delete copy.side
+            return copy
+          }
+          return item
+        })
+        formData.value.cardImages = replaced
+      } else {
+        if (!canAppendImages(formData.value.cardImages.length, 1)) {
+          ElMessage.error(t('每张卡最多添加20张图片', 'Maximum 20 images per card'))
+          return
+        }
+        formData.value.cardImages = upsertCardSideImage(formData.value.cardImages, image, side)
+      }
+      ElMessage.success(side === 'back' ? t('已设置卡片背面图', 'Back card face updated') : t('已设置卡片正面图', 'Front card face updated'))
+    }
+
+    const handleInlineScanApplied = (payload) => {
+      if (!payload) return
+      if (payload.cardNumber) formData.value.cardNumber = payload.cardNumber
+      if (payload.valid) formData.value.valid = payload.valid
+      if (payload.bank) formData.value.bank = payload.bank
+      if (payload.country) formData.value.country = payload.country
+      if (payload.type) formData.value.type = payload.type
+      if (payload.level) formData.value.level = payload.level
+      if (payload.cardCategory) formData.value.cardCategory = payload.cardCategory
+      if (payload.lowResImage && canAppendImages(formData.value.cardImages.length, 1)) {
+        const hasFront = Boolean(findCardImageBySide(formData.value.cardImages, 'front'))
+        const img = hasFront ? { ...payload.lowResImage, side: undefined } : { ...payload.lowResImage, side: 'front' }
+        formData.value.cardImages = normalizeCardImages(formData.value.cardImages).concat(img)
+      }
     }
 
     const cardImagesTotalSize = computed(() => normalizeCardImages(formData.value.cardImages)
@@ -1235,9 +1402,49 @@ export default {
       formData.value.cardImages = normalizeCardImages(formData.value.cardImages).filter(image => image.id !== imageId)
     }
 
+    const buildNormalizedSubmitPayload = ({ clearInitialScan = true } = {}) => {
+      if (!formData.value.id) {
+        formData.value.id = crypto.randomUUID()
+      }
+      const submitData = { ...formData.value }
+      if (props.mode === 'add' && !submitData.createdAt) {
+        submitData.createdAt = nowCardTimestamp()
+      }
+      submitData.country = String(submitData.country || '').trim()
+      submitData.bank = String(submitData.bank || '').trim()
+      submitData.type = String(submitData.type || '').trim().toUpperCase()
+      submitData.cardCategory = submitData.cardCategory === 'debit' ? 'debit' : 'credit'
+      submitData.isInitialScan = clearInitialScan ? false : Boolean(submitData.isInitialScan)
+      if (submitData.cardCategory === 'debit') {
+        submitData.limit = null
+        submitData.isSharedLimit = false
+        submitData.accountBillDate = ''
+        submitData.dueDate = ''
+        submitData.annualFee = null
+        submitData.isQualified = ''
+        submitData.nextAnnualFeeCollectionTime = null
+        submitData.lastTime = null
+      } else {
+        submitData.nextAnnualFeeCollectionTime = submitData.isQualified === '3'
+          ? null
+          : timestampFromDateInput(submitData.nextAnnualFeeCollectionTime)
+        submitData.lastTime = timestampFromDateInput(submitData.lastTime)
+      }
+      submitData.cardImages = normalizeCardImages(submitData.cardImages)
+      return submitData
+    }
+
+    const handleSaveInitialDraft = () => {
+      if (importingImages) {
+        ElMessage.warning(t('图片正在处理，请完成后保存', 'Images are processing, please wait'))
+        return
+      }
+      emit('submit', buildNormalizedSubmitPayload({ clearInitialScan: false }))
+    }
+
     const handleSubmit = () => {
       if (importingImages) {
-        ElMessage.warning('图片正在处理，请完成后保存')
+        ElMessage.warning(t('图片正在处理，请完成后保存', 'Images are processing, please wait'))
         return
       }
       validationHint.value = ''
@@ -1252,41 +1459,20 @@ export default {
             activeSection.value = 'finance'
           }
           const firstMsg = keys.length && invalidFields[keys[0]]?.[0]?.message
-          validationHint.value = firstMsg || '请先完善必填项后再保存'
+          validationHint.value = firstMsg || t('请先完善必填项后再保存', 'Please complete required fields first')
           return
         }
 
-        if (!formData.value.id) {
-          formData.value.id = crypto.randomUUID()
-        }
-        const submitData = { ...formData.value }
-        submitData.country = String(submitData.country || '').trim()
-        submitData.bank = String(submitData.bank || '').trim()
-        submitData.type = String(submitData.type || '').trim().toUpperCase()
-        submitData.cardCategory = submitData.cardCategory === 'debit' ? 'debit' : 'credit'
-        if (submitData.cardCategory === 'debit') {
-          submitData.limit = null
-          submitData.isSharedLimit = false
-          submitData.accountBillDate = ''
-          submitData.dueDate = ''
-          submitData.annualFee = null
-          submitData.isQualified = ''
-          submitData.nextAnnualFeeCollectionTime = null
-          submitData.lastTime = null
-        } else {
-          submitData.nextAnnualFeeCollectionTime = submitData.isQualified === '3'
-            ? null
-            : timestampFromDateInput(submitData.nextAnnualFeeCollectionTime)
-          submitData.lastTime = timestampFromDateInput(submitData.lastTime)
-        }
-        submitData.cardImages = normalizeCardImages(submitData.cardImages)
-        emit('submit', submitData)
+        // 所有必填项校验通过后，自动将初始扫描状态清除为完整卡片
+        emit('submit', buildNormalizedSubmitPayload({ clearInitialScan: true }))
       })
     }
 
     return {
+      t,
       formRef,
       imageInputRef,
+      cropFileInputRef,
       activeSection,
       visibleSections,
       activeSectionIndex,
@@ -1314,16 +1500,27 @@ export default {
       handleAnnualFeeInput,
       detectedNetwork,
       previewMaskedNumber,
+      previewFrontImageSrc,
+      duplicateCardWarning,
       missingRequiredItems,
       resolveCardImageSrc,
       cardImageLabel,
       handleCancel,
       handleSubmit,
+      handleSaveInitialDraft,
       triggerImagePicker,
+      triggerCropUpload,
+      handleCropFilePicked,
+      openCropperForExisting,
+      toggleImageSide,
+      handleImageCropped,
+      cropDialogState,
+      inlineScanVisible,
+      handleInlineScanApplied,
       handleCardImageInput,
       removeCardImage,
       dataUrlByteSize,
-      formatFileSize,
+      formatByteSize,
       formatImageUploadTime,
       cardImagesTotalSize,
       handleLimitSharingChange,
@@ -1418,6 +1615,28 @@ export default {
     }
   }
 
+  .cc-editor-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .cc-initial-scan-chip {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+
+  .cc-editor-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
   .cc-editor-title {
     margin: 0;
     font-size: 18px;
@@ -1489,6 +1708,23 @@ export default {
 
     &.is-debit {
       background: linear-gradient(135deg, #3c7b6a, #173a32);
+    }
+
+    &.has-front-photo::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.46) 0%, rgba(15, 23, 42, 0.24) 50%, rgba(15, 23, 42, 0.62) 100%);
+      pointer-events: none;
+    }
+
+    .cc-preview-photo-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
     }
   }
 
@@ -2002,11 +2238,23 @@ export default {
     }
   }
 
+  .cc-dup-warning {
+    margin: 4px 0 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #9a6118;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+  }
+
   /* 卡片媒体 */
   .cc-media-header-right {
     display: flex;
     align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .cc-media-count {
@@ -2030,12 +2278,74 @@ export default {
     border-radius: 9px;
     background: var(--cc-input-bg);
 
+    &.is-front-face {
+      border-color: var(--cc-accent);
+    }
+
+    &.is-back-face {
+      border-color: var(--cc-success);
+    }
+
+    .card-media-thumb {
+      position: relative;
+    }
+
     img {
       display: block;
       width: 100%;
       aspect-ratio: 1.586;
       object-fit: cover;
       background: #111827;
+    }
+
+    .card-side-badge {
+      position: absolute;
+      left: 7px;
+      top: 7px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #fff;
+      backdrop-filter: blur(4px);
+
+      &.is-front {
+        background: rgba(37, 99, 235, 0.86);
+      }
+
+      &.is-back {
+        background: rgba(5, 150, 105, 0.86);
+      }
+    }
+
+    .card-media-side-actions {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 0 8px 8px;
+    }
+
+    .card-side-btn {
+      border: 1px solid var(--cc-line);
+      border-radius: 6px;
+      background: var(--cc-panel-bg);
+      color: var(--cc-muted);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+
+      &:hover {
+        border-color: var(--cc-accent-border);
+        color: var(--cc-text);
+      }
+
+      &.active {
+        background: var(--cc-accent);
+        border-color: var(--cc-accent);
+        color: #fff;
+      }
     }
   }
 

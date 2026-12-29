@@ -18,7 +18,7 @@ class PublicReleaseMigrationTests(unittest.TestCase):
     def test_release_workflows_only_publish_here(self):
         for platform in ('android', 'macos'):
             with self.subTest(platform=platform):
-                text = (ROOT / f'.github/workflows/{platform}-release.yml').read_text()
+                text = (ROOT / f'.github/workflows/{platform}-release.yml').read_text(encoding='utf-8')
                 self.assertIn(f'RELEASE_REPOSITORY: {REPOSITORY}', text)
                 self.assertIn('contents: write', text)
                 self.assertIn('${{ github.token }}', text)
@@ -30,12 +30,12 @@ class PublicReleaseMigrationTests(unittest.TestCase):
                 self.assertNotIn('secrets.RELEASES_TOKEN', text)
                 self.assertNotIn('card-wallet-releases', text)
                 self.assertIn("github.ref == 'refs/heads/main'", text)
-        android = (ROOT / '.github/workflows/android-release.yml').read_text()
+        android = (ROOT / '.github/workflows/android-release.yml').read_text(encoding='utf-8')
         self.assertIn('--latest=false', android)
         self.assertIn('Delete temporary signing key', android)
 
     def test_android_setup_does_not_install_retired_tools(self):
-        text = (ROOT / '.github/workflows/android-release.yml').read_text()
+        text = (ROOT / '.github/workflows/android-release.yml').read_text(encoding='utf-8')
         setup = re.search(r'uses: android-actions/setup-android@v3\n(.*?)(?=\n      - |\Z)', text, re.S)
         self.assertIsNotNone(setup)
         packages = re.search(r'^\s+packages:\s*([^\n]+)', setup.group(1), re.M)
@@ -48,12 +48,12 @@ class PublicReleaseMigrationTests(unittest.TestCase):
         names = ('apps/android/app/src/main/java/com/example/creditcard/update/GitHubRelease.kt',
                  'apps/android/prepare-update.sh', 'apps/macos/prepare-update.sh', 'apps/macos/scripts/verify-update.swift')
         for name in names:
-            text = (ROOT / name).read_text()
+            text = (ROOT / name).read_text(encoding='utf-8')
             self.assertIn(REPOSITORY, text)
             self.assertNotIn('card-wallet-releases', text)
 
     def test_committed_certificate_is_new(self):
-        value = (ROOT / 'apps/android/signing-certificate.sha256').read_text().strip()
+        value = (ROOT / 'apps/android/signing-certificate.sha256').read_text(encoding='utf-8').strip()
         self.assertRegex(value, r'^[0-9a-f]{64}$')
         self.assertNotEqual(value, 'e09a2af6d581dd247df0d4ae3ba08b957fee69cfbdd1b0b89dc37c958559a1cf')
         self.assertFalse((ROOT / 'apps/android/app/release.jks').exists())
@@ -65,16 +65,16 @@ class PublicReleaseMigrationTests(unittest.TestCase):
             'android-release.yml', 'macos-release.yml'
         })
         for name in ('platform-quality.yml', 'signing-security.yml', 'web-pages.yml'):
-            text = (workflows / name).read_text()
+            text = (workflows / name).read_text(encoding='utf-8')
             self.assertNotIn('contents: write', text)
             self.assertNotIn('actions: write', text)
             self.assertNotRegex(text, r'\$\{\{[^}]*\bsecrets\s*[.\[]')
-        security = (workflows / 'signing-security.yml').read_text()
+        security = (workflows / 'signing-security.yml').read_text(encoding='utf-8')
         self.assertNotIn('verify-stage-', security)
         self.assertNotIn('Export reviewed stage three source', security)
 
     def test_web_pages_workflow_is_scoped_to_main_and_tested(self):
-        text = (ROOT / '.github/workflows/web-pages.yml').read_text()
+        text = (ROOT / '.github/workflows/web-pages.yml').read_text(encoding='utf-8')
         for required in ('branches: [main]', 'workflow_dispatch:', 'persist-credentials: false',
                          'pnpm test:run', 'pnpm build', 'pages: write', 'id-token: write',
                          'actions/deploy-pages@v4',
@@ -82,7 +82,7 @@ class PublicReleaseMigrationTests(unittest.TestCase):
             self.assertIn(required, text)
 
     def test_consolidated_quality_keeps_regressions_and_preview(self):
-        text = (ROOT / '.github/workflows/platform-quality.yml').read_text()
+        text = (ROOT / '.github/workflows/platform-quality.yml').read_text(encoding='utf-8')
         for required in ('workflow_dispatch:', 'workflow_call:', 'pnpm test:run',
                          'browser-regression.py', 'parity-browser-regression.py', 'table-controls-regression.py',
                          ':app:testDebugUnitTest', ':app:lintDebug', ':app:connectedDebugAndroidTest',

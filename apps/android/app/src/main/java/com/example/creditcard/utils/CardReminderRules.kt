@@ -245,7 +245,7 @@ object CardReminderRules {
         }
 
         cards.forEach { card ->
-            val cleanNumber = card.cardNumber.replace(Regex("\\D"), "")
+            val cleanNumber = WalletCardRules.normalizeCardDigits(card.cardNumber)
             if (cleanNumber.isBlank()) {
                 add(DataQualitySeverity.CRITICAL, DataQualityIssueCode.MISSING_NUMBER, "严重", "卡号缺失", "无法用于验卡或重复检测。", card)
             } else {

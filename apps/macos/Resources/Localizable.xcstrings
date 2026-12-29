@@ -7422,6 +7422,1094 @@
           }
         }
       }
+    },
+    "手动排序": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動排序"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Order"
+          }
+        }
+      }
+    },
+    "添加时间": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入時間"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date Added"
+          }
+        }
+      }
+    },
+    "按国家排序": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按國家排序"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Country / Region"
+          }
+        }
+      }
+    },
+    "按年费金额排序": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按年費金額排序"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annual Fee Amount"
+          }
+        }
+      }
+    },
+    "按过期时间排序": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按過期時間排序"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiration Date"
+          }
+        }
+      }
+    },
+    "正面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Front"
+          }
+        }
+      }
+    },
+    "背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
+    },
+    "翻转卡面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻轉卡面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip Card"
+          }
+        }
+      }
+    },
+    "切换查看卡片正面与背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換查看卡片正面與背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flip between card front and back"
+          }
+        }
+      }
+    },
+    "初始扫描": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初始掃描"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial Scan"
+          }
+        }
+      }
+    },
+    "待补充银行": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待補充銀行"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bank Pending"
+          }
+        }
+      }
+    },
+    "待补充卡号": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待補充卡號"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Number Pending"
+          }
+        }
+      }
+    },
+    "待补充": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待補充"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        }
+      }
+    },
+    "储蓄卡背面视图": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲蓄卡背面視圖"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Debit Card Back"
+          }
+        }
+      }
+    },
+    "此卡片处于“初始扫描”状态，点击右下角“编辑卡片”补全必填信息后会自动转为正式卡片。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此卡片處於「初始掃描」狀態，點擊右下角「編輯卡片」補全必填資訊後會自動轉為正式卡片。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This card is in Initial Scan status. Complete required fields in Edit Card to finalize it."
+          }
+        }
+      }
+    },
+    "添加时间：%@": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入時間：%@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added: %@"
+          }
+        }
+      }
+    },
+    "补全卡片信息": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "補全卡片資訊"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete Card Info"
+          }
+        }
+      }
+    },
+    "补全信息": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "補全資訊"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete Info"
+          }
+        }
+      }
+    },
+    "待补全扫描信息": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待補全掃描資訊"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial scan details pending"
+          }
+        }
+      }
+    },
+    "补全扫描信息": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "補全掃描資訊"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete Scan Details"
+          }
+        }
+      }
+    },
+    "只看初始扫描": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只看初始掃描"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial Scan Only"
+          }
+        }
+      }
+    },
+    "只看初始扫描待补全卡片": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只看初始掃描待補全卡片"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show only Initial Scan cards"
+          }
+        }
+      }
+    },
+    "取消只看初始扫描": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消只看初始掃描"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Initial Scan filter"
+          }
+        }
+      }
+    },
+    "上移一位": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移一位"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        }
+      }
+    },
+    "下移一位": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移一位"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        }
+      }
+    },
+    "扫描识卡": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "掃描識卡"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan Card"
+          }
+        }
+      }
+    },
+    "从卡面图片识别并自动保存低清正面图，支持一键存为初始扫描": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從卡面圖片辨識並自動儲存低清正面圖，支援一鍵存為初始掃描"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognize card details from an image, auto-save a low-res front snapshot, or quick-save as Initial Scan"
+          }
+        }
+      }
+    },
+    "导入或粘贴卡面照片，自动保存低清正面图，可一键存为“初始扫描”稍后补全。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入或貼上卡面照片，自動儲存低清正面圖，可一鍵存為「初始掃描」稍後補全。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import or paste a card photo to auto-save a low-res front image and quick-save as Initial Scan."
+          }
+        }
+      }
+    },
+    "正在离线识别卡面信息…": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在離線辨識卡面資訊…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognizing card details offline…"
+          }
+        }
+      }
+    },
+    "拖入实体卡照片，或从文件 / 剪贴板导入": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖入實體卡照片，或從檔案 / 剪貼簿匯入"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop a card photo, or import from file / clipboard"
+          }
+        }
+      }
+    },
+    "全程在 Mac 本机通过 Vision 离线识别，自动生成低清卡面快照（≤ 720px）。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全程在 Mac 本機透過 Vision 離線辨識，自動產生低清卡面快照（≤ 720px）。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognized offline on your Mac with Vision and auto-saved as a low-res snapshot (≤ 720px)."
+          }
+        }
+      }
+    },
+    "选择图片…": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇圖片…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Image…"
+          }
+        }
+      }
+    },
+    "从剪贴板粘贴": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從剪貼簿貼上"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste from Clipboard"
+          }
+        }
+      }
+    },
+    "识别结果预览": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辨識結果預覽"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognition Preview"
+          }
+        }
+      }
+    },
+    "已附带低清卡面（正面）": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已附帶低清卡面（正面）"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low-res front snapshot attached"
+          }
+        }
+      }
+    },
+    "检测到卡包中已存在相同卡号的卡片：%@。若非双币种或补换新卡，请留意避免重复保存。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "偵測到卡包中已存在相同卡號的卡片：%@。若非雙幣種或補換新卡，請留意避免重複儲存。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A card with the same number already exists: %@. Check before saving unless it is a dual-currency or replacement card."
+          }
+        }
+      }
+    },
+    "“初始扫描”允许暂缺字段直接保存，稍后可在列表筛选集中补全。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「初始掃描」允許暫缺欄位直接儲存，稍後可在列表篩選集中補全。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial Scan saves immediately with partial fields so you can filter and complete them later."
+          }
+        }
+      }
+    },
+    "继续编辑完善": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續編輯完善"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Editing"
+          }
+        }
+      }
+    },
+    "直接保存（初始扫描）": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接儲存（初始掃描）"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Save (Initial Scan)"
+          }
+        }
+      }
+    },
+    "未能读取该图片，请换用清晰的 JPG 或 PNG 图片重试。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能讀取該圖片，請換用清晰的 JPG 或 PNG 圖片重試。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to read this image. Please try a clear JPG or PNG image."
+          }
+        }
+      }
+    },
+    "未能读取图片内容，请检查图片大小或格式后重试。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能讀取圖片內容，請檢查圖片大小或格式後重試。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to read image data. Please check the file size and format."
+          }
+        }
+      }
+    },
+    "剪贴板中未找到图片，请先复制卡面截图或照片。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪貼簿中未找到圖片，請先複製卡面截圖或照片。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No image found on clipboard. Copy a card photo or screenshot first."
+          }
+        }
+      }
+    },
+    "当前设为正面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前設為正面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assigned as Front"
+          }
+        }
+      }
+    },
+    "当前设为背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前設為背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assigned as Back"
+          }
+        }
+      }
+    },
+    "裁剪卡面并设为正反面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪卡面並設為正反面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crop Card Face (Front / Back)"
+          }
+        }
+      }
+    },
+    "拖拽平移或缩放以对齐标准银行卡框，保存为卡面正面或背面展示。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖曳平移或縮放以對齊標準銀行卡框，儲存為卡面正面或背面展示。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag or zoom to align with the standard card frame and assign as Front or Back."
+          }
+        }
+      }
+    },
+    "无法读取这张图片": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取這張圖片"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load this image"
+          }
+        }
+      }
+    },
+    "正在载入图片…": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入圖片…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading image…"
+          }
+        }
+      }
+    },
+    "旋转 90°": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旋轉 90°"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate 90°"
+          }
+        }
+      }
+    },
+    "重置": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset"
+          }
+        }
+      }
+    },
+    "设为正面或背面后，将在卡片详情和列表中直接呈现裁剪后的实体卡面。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設為正面或背面後，將在卡片詳情和列表中直接呈現裁剪後的實體卡面。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once set as Front or Back, the cropped card photo appears directly on the card face."
+          }
+        }
+      }
+    },
+    "设为背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設為背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as Back"
+          }
+        }
+      }
+    },
+    "设为正面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設為正面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as Front"
+          }
+        }
+      }
+    },
+    "未能保存裁剪结果，请缩小图片或重试。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能儲存裁剪結果，請縮小圖片或重試。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to save cropped image. Try zooming out or retry."
+          }
+        }
+      }
+    },
+    "先存为初始扫描": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先存為初始掃描"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save as Initial Scan"
+          }
+        }
+      }
+    },
+    "卡包中已存在相同卡号的卡片：%@。如非多币种或附属卡，请留意避免重复录入。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卡包中已存在相同卡號的卡片：%@。如非雙幣種或附屬卡，請留意避免重複錄入。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A card with the same number already exists: %@. Check before saving unless intentional."
+          }
+        }
+      }
+    },
+    "可添加实体卡照片或权益截图，支持裁剪后设为卡片正面或背面展示。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可加入實體卡照片或權益截圖，支援裁剪後設為卡片正面或背面展示。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add physical card photos or benefit screenshots and crop them as card Front or Back."
+          }
+        }
+      }
+    },
+    "裁剪并设正反面…": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪並設正反面…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crop as Front / Back…"
+          }
+        }
+      }
+    },
+    "直接设为正面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接設為正面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as Front Directly"
+          }
+        }
+      }
+    },
+    "直接设为背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接設為背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as Back Directly"
+          }
+        }
+      }
+    },
+    "取消正反面标记": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消正反面標記"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Front/Back Assignment"
+          }
+        }
+      }
+    },
+    "识别卡面文字": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辨識卡面文字"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognize Card Text"
+          }
+        }
+      }
+    },
+    "裁剪并设为卡片正面或背面": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪並設為卡片正面或背面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crop and set as card front or back"
+          }
+        }
+      }
+    },
+    "已自动保存低清卡面照片，未能识别文字字段，可直接存为“初始扫描”或手动补全。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自動儲存低清卡面照片，未能辨識文字欄位，可直接存為「初始掃描」或手動補全。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved low-res card snapshot. No text recognized; save as Initial Scan or enter details manually."
+          }
+        }
+      }
+    },
+    "已识别并填入：%@，并自动附带低清卡面图。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已辨識並填入：%@，並自動附帶低清卡面圖。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognized and filled: %@, with low-res card snapshot attached."
+          }
+        }
+      }
+    },
+    "初始扫描待完善": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初始掃描待完善"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial Scan Incomplete"
+          }
+        }
+      }
+    },
+    "该卡片通过初始扫描快速保存，建议补全国家/地区、发卡银行、卡号或有效期。": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該卡片透過初始掃描快速儲存，建議補全國家/地區、發卡銀行、卡號或有效期。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved via Initial Scan. Complete country/region, bank, card number, or expiry date."
+          }
+        }
+      }
+    },
+    "扫描状态": {
+      "localizations": {
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "掃描狀態"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan Status"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

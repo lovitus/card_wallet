@@ -1,5 +1,1 @@
-/**
- * 日期格式化工具
- */
-
-export const getCurrentTimestamp = () => Date.now()
+export { nowCardTimestamp as getCurrentTimestamp } from './cardTimestamp'

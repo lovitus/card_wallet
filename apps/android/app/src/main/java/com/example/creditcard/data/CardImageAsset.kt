@@ -22,6 +22,8 @@ data class CardImageAsset(
     val source: String = "manual",
     @Serializable(with = FlexibleStringSerializer::class)
     val name: String = "",
+    @Serializable(with = FlexibleCardImageSideSerializer::class)
+    val side: String? = null,
     @Transient val extraFields: Map<String, JsonElement> = emptyMap()
 )
 
@@ -38,12 +40,14 @@ private data class CardImageAssetFields(
     @Serializable(with = FlexibleStringSerializer::class)
     val source: String = "manual",
     @Serializable(with = FlexibleStringSerializer::class)
-    val name: String = ""
+    val name: String = "",
+    @Serializable(with = FlexibleCardImageSideSerializer::class)
+    val side: String? = null
 )
 
 object CardImageAssetSerializer : KSerializer<CardImageAsset> {
     override val descriptor: SerialDescriptor = CardImageAssetFields.serializer().descriptor
-    private val known = setOf("id", "mimeType", "data", "createdAt", "source", "name")
+    private val known = setOf("id", "mimeType", "data", "createdAt", "source", "name", "side")
     override fun deserialize(decoder: Decoder): CardImageAsset {
         val input = decoder as? JsonDecoder ?: throw SerializationException("Card JSON required")
         val all = input.decodeJsonElement().jsonObject
@@ -55,20 +59,24 @@ object CardImageAssetSerializer : KSerializer<CardImageAsset> {
             createdAt = fields.createdAt,
             source = fields.source,
             name = fields.name,
+            side = fields.side?.takeIf { it == "front" || it == "back" },
             extraFields = all.filterKeys { it !in known && CardFutureFields.allowed(it) }
         )
     }
     override fun serialize(encoder: Encoder, value: CardImageAsset) {
         val output = encoder as? JsonEncoder ?: throw SerializationException("Card JSON required")
+        val normalizedSide = value.side?.takeIf { it == "front" || it == "back" }
         val fields = CardImageAssetFields(
             id = value.id,
             mimeType = value.mimeType,
             data = value.data,
             createdAt = value.createdAt,
             source = value.source,
-            name = value.name
+            name = value.name,
+            side = normalizedSide
         )
         val serialized = output.json.encodeToJsonElement(CardImageAssetFields.serializer(), fields).jsonObject
+            .filterKeys { it != "side" || normalizedSide != null }
         output.encodeJsonElement(JsonObject(value.extraFields.filterKeys { it !in known && CardFutureFields.allowed(it) } + serialized))
     }
 }

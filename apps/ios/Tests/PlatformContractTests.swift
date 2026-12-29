@@ -58,7 +58,18 @@ final class PlatformContractTests: XCTestCase {
         }
     }
     private struct AppendCase: Decodable { let existing: Int; let incoming: Int; let expected: Bool }
-    private struct ImageCases: Decodable { let limits: [String: Int]; let appendCases: [AppendCase] }
+    private struct ScanLimits: Decodable, Equatable {
+        let edge: Int
+        let quality: Double
+        let storedBytes: Int
+        let aspectRatio: Double
+    }
+    private struct ImageCases: Decodable {
+        let limits: [String: Int]
+        let scanLimits: ScanLimits
+        let sides: [String]
+        let appendCases: [AppendCase]
+    }
     private struct AnnualCase: Decodable {
         let id: String; let cardCategory: String; let isQualified: String
         let nextAnnualFeeCollectionTime: Double; let now: Double; let expectedDate: Double; let expectedStatus: String
@@ -66,6 +77,18 @@ final class PlatformContractTests: XCTestCase {
     func testSharedImagePolicy() throws {
         let input: ImageCases = try fixtures("card-images")
         XCTAssertEqual(input.limits, ["count": CardImagePolicy.maximumCount, "inputBytes": CardImagePolicy.maximumInputBytes, "storedBytes": CardImagePolicy.maximumStoredBytes, "edge": CardImagePolicy.maximumEdge])
+        XCTAssertEqual(
+            input.scanLimits,
+            ScanLimits(
+                edge: CardImagePolicy.scanMaximumEdge,
+                quality: CardImagePolicy.scanCompressionQuality,
+                storedBytes: CardImagePolicy.scanMaximumStoredBytes,
+                aspectRatio: CardImagePolicy.cardAspectRatio
+            )
+        )
+        XCTAssertEqual(input.sides, ["front", "back"])
+        XCTAssertEqual(input.sides.compactMap(CardImageAsset.normalizedSide), ["front", "back"])
+        XCTAssertNil(CardImageAsset.normalizedSide("invalid"))
         for c in input.appendCases { XCTAssertEqual(CardImagePolicy.canAppend(existing: c.existing, incoming: c.incoming), c.expected) }
         XCTAssertNil(CardImagePolicy.jpeg(from: Data("not-an-image".utf8)))
         XCTAssertNil(CardImagePolicy.jpeg(from: Data(repeating: 0, count: CardImagePolicy.maximumInputBytes + 1)))

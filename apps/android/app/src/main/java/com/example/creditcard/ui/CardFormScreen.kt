@@ -58,6 +58,8 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -65,6 +67,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.creditcard.ui.components.ZoomableImage
+import com.example.creditcard.ui.wallet.CardImageCropDialog
 import com.example.creditcard.ui.wallet.WalletBankLogo
 import com.example.creditcard.ui.wallet.WalletCardFace
 import com.example.creditcard.ui.wallet.WalletLogoCatalog
@@ -100,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -124,8 +129,13 @@ import com.example.creditcard.utils.ThemeManager
 import com.example.creditcard.utils.NfcScannerManager
 import com.example.creditcard.utils.CardScanProgressManager
 import com.example.creditcard.utils.CardImageCodec
+import com.example.creditcard.utils.CardOcrAnalyzer
 import com.example.creditcard.utils.CardReminderRules
+import com.example.creditcard.utils.CardScanConsensusTracker
+import com.example.creditcard.utils.CardScanDetection
 import com.example.creditcard.utils.VibrationUtils
+import com.example.creditcard.utils.WalletCardRules
+import com.example.creditcard.utils.WalletFormatters
 import com.example.creditcard.utils.bankNamesReferToSameBank
 
 import androidx.camera.core.ImageAnalysis
@@ -256,11 +266,15 @@ fun CardFormScreen(
     var equity by remember { mutableStateOf(originalCard?.equity ?: "") }
     var remark by remember { mutableStateOf(originalCard?.remark ?: "") }
     var cardImages by remember { mutableStateOf(originalCard?.cardImages ?: emptyList()) }
+    var cameFromScan by remember { mutableStateOf(prefillCardNumber.isNotBlank() || prefillValid.isNotBlank()) }
+    var previewBackFace by remember { mutableStateOf(false) }
+    var cropTargetImage by remember { mutableStateOf<CardImageAsset?>(null) }
+    var cropSourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showFullscreenImage by remember { mutableStateOf(false) }
     var fullscreenImageIndex by remember { mutableStateOf(0) }
     var activeDatePickerField by remember { mutableStateOf<String?>(null) }
     var coreSectionExpanded by remember { mutableStateOf(true) }
-    var mediaSectionExpanded by remember { mutableStateOf(false) }
+    var mediaSectionExpanded by remember { mutableStateOf((originalCard?.cardImages?.isNotEmpty() == true)) }
     var limitFeeSectionExpanded by remember { mutableStateOf(false) }
     var benefitSectionExpanded by remember { mutableStateOf(false) }
 
@@ -269,9 +283,9 @@ fun CardFormScreen(
     // ==========================================
     var showConflictDialog by remember { mutableStateOf(false) }
     var existingCardIdForConflict by remember { mutableStateOf("") }
-    var scannedTempNumber by remember { mutableStateOf("") }
-    var scannedTempValid by remember { mutableStateOf("") }
+    var scannedTempDetection by remember { mutableStateOf(CardScanDetection()) }
     var scannedTempImagePath by remember { mutableStateOf<String?>(null) }
+    var scannedTempImageAsset by remember { mutableStateOf<CardImageAsset?>(null) }
     var scannedTempSource by remember { mutableStateOf("NFC") }
 
     val imageScope = rememberCoroutineScope()
@@ -346,34 +360,152 @@ fun CardFormScreen(
         }
     }
 
-    fun appendScannedImage(imagePath: String?, source: String) {
-        if (imagePath.isNullOrBlank()) return
-        if (!CardImageCodec.canAppend(cardImages.size, 1)) { imageImportError(); return }
+    fun openCropperForAsset(asset: CardImageAsset) {
         imageScope.launch {
-            val image = withContext(Dispatchers.IO) { CardImageCodec.fromFile(File(imagePath), source.lowercase()) }
-            if (image != null && CardImageCodec.canAppend(cardImages.size, 1)) cardImages = cardImages + image
-            else imageImportError()
+            val decoded = withContext(Dispatchers.Default) {
+                CardImageCodec.decodeBitmap(asset, maxEdgePx = 2048)
+            }
+            if (decoded != null) {
+                cropTargetImage = asset
+                cropSourceBitmap = decoded
+            } else {
+                imageImportError()
+            }
         }
     }
 
+    fun applyScanDetectionToForm(detection: CardScanDetection) {
+        cameFromScan = true
+        if (detection.cardNumber.isNotBlank()) cardNumber = detection.cardNumber
+        if (detection.valid.isNotBlank()) valid = detection.valid
+        if (bank.isBlank() && detection.bank.isNotBlank()) bank = detection.bank
+        if (country.isBlank() && detection.country.isNotBlank()) country = detection.country
+        if (type.isBlank() && detection.currency.isNotBlank()) type = detection.currency
+        if (level.isBlank() && detection.levelBrandHint.isNotBlank()) {
+            level = CardReferenceData.selectLevelBrand(detection.levelBrandHint, level)
+        }
+    }
+
+    fun appendScannedLowResImage(
+        lowResAsset: CardImageAsset?,
+        imagePath: String?,
+        source: String
+    ) {
+        val defaultSide = if (cardImages.none { it.side == "front" }) "front" else null
+        if (lowResAsset != null) {
+            if (!CardImageCodec.canAppend(cardImages.size, 1)) {
+                imageImportError()
+                return
+            }
+            val tagged = if (lowResAsset.side != null) lowResAsset else lowResAsset.copy(side = defaultSide)
+            cardImages = CardImageCodec.appendWithUniqueSide(cardImages, tagged)
+            mediaSectionExpanded = true
+            return
+        }
+        if (imagePath.isNullOrBlank()) return
+        if (!CardImageCodec.canAppend(cardImages.size, 1)) {
+            imageImportError()
+            return
+        }
+        imageScope.launch {
+            val image = withContext(Dispatchers.IO) {
+                CardImageCodec.encodeScanSnapshotFromFile(File(imagePath), side = defaultSide)
+                    ?: CardImageCodec.fromFile(File(imagePath), source.lowercase(Locale.ROOT), side = defaultSide)
+            }
+            if (image != null && CardImageCodec.canAppend(cardImages.size, 1)) {
+                cardImages = CardImageCodec.appendWithUniqueSide(cardImages, image)
+                mediaSectionExpanded = true
+            } else {
+                imageImportError()
+            }
+        }
+    }
+
+    fun saveImmediateInitialScan(
+        overrideDetection: CardScanDetection? = null,
+        overrideLowResAsset: CardImageAsset? = null
+    ) {
+        val det = overrideDetection ?: CardScanDetection()
+        val effectiveCountry = det.country.ifBlank { country }.trim()
+        val effectiveBank = det.bank.ifBlank { bank }.trim()
+        val effectiveCardNumber = WalletCardRules.normalizeCardDigits(det.cardNumber.ifBlank { cardNumber })
+        val effectiveValid = det.valid.ifBlank { valid }.trim()
+        val effectiveType = det.currency.ifBlank { type }.trim().uppercase(Locale.ROOT)
+        val effectiveLevel = if (level.isNotBlank()) level else if (det.levelBrandHint.isNotBlank()) {
+            CardReferenceData.selectLevelBrand(det.levelBrandHint, "")
+        } else ""
+        val mergedImages = if (overrideLowResAsset != null && CardImageCodec.canAppend(cardImages.size, 1)) {
+            val defaultSide = if (cardImages.none { it.side == "front" }) "front" else null
+            CardImageCodec.appendWithUniqueSide(
+                cardImages,
+                if (overrideLowResAsset.side != null) overrideLowResAsset else overrideLowResAsset.copy(side = defaultSide)
+            )
+        } else {
+            cardImages
+        }
+        val parsedLimit = if (isDebitCard) 0.0 else parseAmountOrNull(limitText) ?: 0.0
+        val parsedAnnualFee = if (isDebitCard) 0.0 else parseAmountOrNull(annualFeeText) ?: 0.0
+        val quickCard = buildSavedCard(
+            cardId = cardId,
+            originalCard = originalCard,
+            cardCategory = cardCategory,
+            country = effectiveCountry,
+            bank = effectiveBank,
+            alias = alias,
+            level = effectiveLevel,
+            cardNumber = effectiveCardNumber,
+            cvv = cvv,
+            valid = effectiveValid,
+            limit = parsedLimit,
+            type = effectiveType,
+            isSharedLimit = isSharedLimit,
+            accountBillDate = accountBillDate,
+            dueDate = dueDate,
+            billingDaySpendingToNextBill = billingDaySpendingToNextBill,
+            annualFee = parsedAnnualFee,
+            isQualified = isQualified.ifBlank { "2" },
+            nextAnnualFeeCollectionTime = nextAnnualFeeCollectionTime,
+            lastTime = lastTime,
+            equity = equity,
+            remark = remark,
+            cardImages = mergedImages,
+            isInitialScan = true
+        )
+        SyncCoordinator.commitCardChangeAsync(context, quickCard)
+        cleanupTempScanImage()
+        Toast.makeText(context, resources.getString(R.string.wallet_initial_scan_saved_toast), Toast.LENGTH_SHORT).show()
+        onBack()
+    }
+
     /**
-     * 核心重名冲突拦截比对方法
+     * 核心重名冲突拦截比对方法（使用统一数字规范化判重，修复含空格/短横线卡号漏判问题）
      */
-    fun handleScannedCard(scannedNo: String, scannedVal: String, imagePath: String?, source: String) {
-        val existingCard = allCards.firstOrNull { it.cardNumber == scannedNo }
+    fun handleScannedCard(
+        detection: CardScanDetection,
+        imagePath: String?,
+        lowResAsset: CardImageAsset?,
+        source: String,
+        quickSaveAsInitialScan: Boolean = false
+    ) {
+        if (quickSaveAsInitialScan) {
+            saveImmediateInitialScan(overrideDetection = detection, overrideLowResAsset = lowResAsset)
+            return
+        }
+        val existingCard = WalletCardRules.findDuplicateCards(
+            cards = allCards,
+            candidateNumber = detection.cardNumber,
+            excludeCardId = cardId
+        ).firstOrNull()
         if (existingCard != null) {
-            // 本地已有相同卡号，拉起冲突确认引导弹窗
-            scannedTempNumber = scannedNo
-            scannedTempValid = scannedVal
+            scannedTempDetection = detection
             scannedTempImagePath = imagePath
+            scannedTempImageAsset = lowResAsset
             scannedTempSource = source
             existingCardIdForConflict = existingCard.id
             showConflictDialog = true
         } else {
-            // 无任何重名卡号，直接愉快代入手动表单
-            cardNumber = scannedNo
-            valid = scannedVal
-            appendScannedImage(imagePath, source)
+            applyScanDetectionToForm(detection)
+            appendScannedLowResImage(lowResAsset, imagePath, source)
             currentStep = FormStep.MANUAL_FORM
         }
     }
@@ -397,9 +529,21 @@ fun CardFormScreen(
                     CardScanProgressManager.clear()
                     Toast.makeText(context, resources.getString(R.string.form_returned_to_scan), Toast.LENGTH_SHORT).show()
                 } else {
-                    cardNumber = CardScanProgressManager.pendingScanCardNumber ?: ""
-                    valid = CardScanProgressManager.pendingScanValid ?: ""
-                    appendScannedImage(CardScanProgressManager.pendingScanImagePath, CardScanProgressManager.scanSource)
+                    applyScanDetectionToForm(
+                        CardScanDetection(
+                            cardNumber = CardScanProgressManager.pendingScanCardNumber.orEmpty(),
+                            valid = CardScanProgressManager.pendingScanValid.orEmpty(),
+                            bank = CardScanProgressManager.pendingScanBank.orEmpty(),
+                            country = CardScanProgressManager.pendingScanCountry.orEmpty(),
+                            currency = CardScanProgressManager.pendingScanCurrency.orEmpty(),
+                            levelBrandHint = CardOcrAnalyzer.inferLevelBrandHint(CardScanProgressManager.pendingScanCardNumber.orEmpty())
+                        )
+                    )
+                    appendScannedLowResImage(
+                        lowResAsset = CardScanProgressManager.pendingScanImageAsset,
+                        imagePath = CardScanProgressManager.pendingScanImagePath,
+                        source = CardScanProgressManager.scanSource
+                    )
                     currentStep = FormStep.MANUAL_FORM
                     CardScanProgressManager.clear()
                     Toast.makeText(context, resources.getString(R.string.form_scan_filled_toast), Toast.LENGTH_SHORT).show()
@@ -502,7 +646,19 @@ fun CardFormScreen(
                 onSwitchCamera = { currentStep = FormStep.SCAN_CAMERA },
                 onSwitchManual = { currentStep = FormStep.MANUAL_FORM },
                 onScanSuccess = { scannedNo, scannedVal ->
-                    handleScannedCard(scannedNo, scannedVal, null, "NFC")
+                    val (inferredCountry, inferredCurrency) = CardOcrAnalyzer.inferRegionAndCurrency("", scannedNo)
+                    handleScannedCard(
+                        detection = CardScanDetection(
+                            cardNumber = scannedNo,
+                            valid = scannedVal,
+                            country = inferredCountry,
+                            currency = inferredCurrency,
+                            levelBrandHint = CardOcrAnalyzer.inferLevelBrandHint(scannedNo)
+                        ),
+                        imagePath = null,
+                        lowResAsset = null,
+                        source = "NFC"
+                    )
                 }
             )
         }
@@ -514,15 +670,25 @@ fun CardFormScreen(
                 onBack = onBack,
                 onSwitchManual = { currentStep = FormStep.MANUAL_FORM },
                 tempCardId = if (isEditMode) cardId else tempCardId,
-                onCardScanned = { scannedNo, scannedVal, imagePath ->
-                    handleScannedCard(scannedNo, scannedVal, imagePath, "Camera")
+                onCardScanned = { detection, imagePath, lowResAsset, quickSaveInitial ->
+                    handleScannedCard(
+                        detection = detection,
+                        imagePath = imagePath,
+                        lowResAsset = lowResAsset,
+                        source = "Camera",
+                        quickSaveAsInitialScan = quickSaveInitial
+                    )
                 }
             )
         }
         FormStep.MANUAL_FORM -> {
             val walletPrefs = rememberWalletPreferences()
+            val duplicateCards = remember(allCards, cardNumber, cardId) {
+                WalletCardRules.findDuplicateCards(allCards, cardNumber, excludeCardId = cardId)
+            }
+            val showInitialScanQuickSave = cameFromScan || (originalCard?.isInitialScan == true)
             val previewCard = remember(
-                cardCategory, country, bank, alias, level, cardNumber, valid, type
+                cardCategory, country, bank, alias, level, cardNumber, valid, type, cvv, cardImages, originalCard?.isInitialScan, cameFromScan
             ) {
                 SharedCard(
                     id = cardId ?: "preview",
@@ -532,8 +698,11 @@ fun CardFormScreen(
                     alias = alias.trim(),
                     level = level,
                     cardNumber = cardNumber.filter { it.isDigit() },
+                    cvv = cvv.trim(),
                     valid = valid.trim(),
-                    type = type.trim()
+                    type = type.trim(),
+                    isInitialScan = originalCard?.isInitialScan == true || (cameFromScan && (bank.isBlank() || country.isBlank() || valid.isBlank())),
+                    cardImages = cardImages
                 )
             }
 
@@ -674,12 +843,44 @@ fun CardFormScreen(
                                 .navigationBarsPadding()
                         ) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (showInitialScanQuickSave) {
+                                    OutlinedButton(
+                                        onClick = { saveImmediateInitialScan() },
+                                        modifier = Modifier
+                                            .widthIn(max = 760.dp)
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .testTag("form_quick_save_initial_scan"),
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, Color(0xFFD97706)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD97706))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DocumentScanner,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(
+                                                if (isEditMode && originalCard?.isInitialScan == true) {
+                                                    R.string.wallet_keep_initial_scan_save
+                                                } else {
+                                                    R.string.wallet_quick_save_initial_scan
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                                 Button(
                                     onClick = { onSaveClick() },
                                     modifier = Modifier
@@ -712,15 +913,49 @@ fun CardFormScreen(
                 ) {
                     Spacer(modifier = Modifier.height(2.dp))
 
-                    // 顶部实时卡面预览（随输入实时联动银行 Logo、卡组织 Logo、卡号与有效期）
+                    // 顶部实时卡面预览（支持正背面 3D 切换，实时预览裁切后的正背面贴图）
                     WalletCardFace(
                         card = previewCard,
                         favorite = false,
                         onFavoriteClick = {},
                         showChip = walletPrefs.state.showCardChip,
                         revealNumber = true,
-                        onClick = {}
+                        showBackFace = previewBackFace,
+                        revealCvv = true,
+                        onClick = { previewBackFace = !previewBackFace }
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf(
+                                    false to R.string.wallet_card_face_front,
+                                    true to R.string.wallet_card_face_back
+                                ).forEach { (isBack, labelRes) ->
+                                    val activeFace = previewBackFace == isBack
+                                    Surface(
+                                        onClick = { previewBackFace = isBack },
+                                        shape = CircleShape,
+                                        color = if (activeFace) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    ) {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (activeFace) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (activeFace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     CollapsibleFormSection(
                         title = stringResource(R.string.form_section_core),
@@ -801,12 +1036,41 @@ fun CardFormScreen(
                                 )
                                 if (cardNumber.isNotEmpty()) {
                                     Text(
-                                        text = stringResource(R.string.form_number_preview, formatSpacingCardNumber(cardNumber)),
+                                        text = stringResource(R.string.form_number_preview, WalletFormatters.formatSpacingCardNumber(cardNumber)),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(start = 4.dp)
                                     )
+                                }
+                                if (duplicateCards.isNotEmpty()) {
+                                    val dupNames = duplicateCards.joinToString(", ") { dup ->
+                                        listOf(dup.bank.trim(), dup.alias.trim()).filter { it.isNotEmpty() }.joinToString(" - ")
+                                            .ifEmpty { "#${dup.cardNumber.takeLast(4)}" }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0x1FD97706),
+                                        border = BorderStroke(0.8.dp, Color(0x66D97706)),
+                                        modifier = Modifier.fillMaxWidth().testTag("form_duplicate_warning")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.wallet_duplicate_warn_title),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD97706)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.wallet_duplicate_warn_body, dupNames),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -918,6 +1182,14 @@ fun CardFormScreen(
                             onPickImages = { galleryLauncher.launch("image/*") },
                             onDelete = { imageId ->
                                 cardImages = cardImages.filterNot { it.id == imageId }
+                            },
+                            onAssignSide = { imageId, side ->
+                                cardImages = CardImageCodec.withAssignedSide(cardImages, imageId, side)
+                                if (side == "back") previewBackFace = true
+                                else if (side == "front") previewBackFace = false
+                            },
+                            onCropImage = { image ->
+                                openCropperForAsset(image)
                             },
                             onImageClick = { image ->
                                 val idx = cardImages.indexOf(image)
@@ -1204,6 +1476,47 @@ fun CardFormScreen(
         )
     }
 
+    val activeCropBitmap = cropSourceBitmap
+    if (activeCropBitmap != null) {
+        val targetAsset = cropTargetImage
+        CardImageCropDialog(
+            sourceBitmap = activeCropBitmap,
+            initialSide = targetAsset?.side ?: if (cardImages.none { it.side == "front" }) "front" else "back",
+            onDismiss = {
+                cropSourceBitmap = null
+                cropTargetImage = null
+            },
+            onConfirmCrop = { croppedBmp, chosenSide ->
+                imageScope.launch {
+                    val encoded = withContext(Dispatchers.Default) {
+                        try {
+                            CardImageCodec.fromBitmap(
+                                bitmap = croppedBmp,
+                                source = "cropped_$chosenSide",
+                                name = "card_${chosenSide}_${System.currentTimeMillis()}.jpg",
+                                side = chosenSide
+                            )
+                        } finally {
+                            if (!croppedBmp.isRecycled) croppedBmp.recycle()
+                        }
+                    }
+                    if (encoded != null) {
+                        cardImages = CardImageCodec.replaceOrAppendWithUniqueSide(
+                            images = cardImages,
+                            targetId = targetAsset?.id,
+                            replacement = encoded
+                        )
+                        previewBackFace = (chosenSide == "back")
+                    } else {
+                        imageImportError()
+                    }
+                    cropSourceBitmap = null
+                    cropTargetImage = null
+                }
+            }
+        )
+    }
+
     if (showConflictDialog) {
         AlertDialog(
             onDismissRequest = { showConflictDialog = false },
@@ -1214,10 +1527,14 @@ fun CardFormScreen(
                     onClick = {
                         showConflictDialog = false
                         CardScanProgressManager.startPending(
-                            scannedTempNumber,
-                            scannedTempValid,
-                            scannedTempImagePath,
-                            scannedTempSource
+                            number = scannedTempDetection.cardNumber,
+                            valid = scannedTempDetection.valid,
+                            imagePath = scannedTempImagePath,
+                            source = scannedTempSource,
+                            bank = scannedTempDetection.bank,
+                            country = scannedTempDetection.country,
+                            currency = scannedTempDetection.currency,
+                            imageAsset = scannedTempImageAsset
                         )
                         onNavigateToDetail(existingCardIdForConflict)
                     },
@@ -1230,9 +1547,8 @@ fun CardFormScreen(
                 TextButton(
                     onClick = {
                         showConflictDialog = false
-                        cardNumber = scannedTempNumber
-                        valid = scannedTempValid
-                        appendScannedImage(scannedTempImagePath, scannedTempSource)
+                        applyScanDetectionToForm(scannedTempDetection)
+                        appendScannedLowResImage(scannedTempImageAsset, scannedTempImagePath, scannedTempSource)
                         currentStep = FormStep.MANUAL_FORM
                         Toast.makeText(context, resources.getString(R.string.form_conflict_forced_toast), Toast.LENGTH_SHORT).show()
                     }
@@ -2281,6 +2597,8 @@ fun CardMediaSection(
     onTakePhoto: () -> Unit,
     onPickImages: () -> Unit,
     onDelete: (String) -> Unit,
+    onAssignSide: (String, String?) -> Unit = { _, _ -> },
+    onCropImage: (CardImageAsset) -> Unit = {},
     onImageClick: (CardImageAsset) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2375,6 +2693,23 @@ fun CardMediaSection(
                         }
 
                         IconButton(
+                            onClick = { onCropImage(image) },
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .size(30.dp)
+                                .background(Color.Black.copy(alpha = 0.62f), CircleShape)
+                                .testTag("form_media_crop_${index}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Crop,
+                                contentDescription = stringResource(R.string.crop_action_btn),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        IconButton(
                             onClick = { onDelete(image.id) },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -2390,17 +2725,59 @@ fun CardMediaSection(
                             )
                         }
 
+                        val bottomBadgeText = when (image.side) {
+                            "front" -> stringResource(R.string.wallet_card_face_front)
+                            "back" -> stringResource(R.string.wallet_card_face_back)
+                            else -> image.source.ifBlank { "image" }
+                        }
                         Text(
-                            text = image.source.ifBlank { "image" },
+                            text = bottomBadgeText,
                             color = Color.White,
                             fontSize = 10.sp,
+                            fontWeight = if (image.side != null) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(topEnd = 6.dp))
+                                .background(
+                                    if (image.side != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    else Color.Black.copy(alpha = 0.55f),
+                                    RoundedCornerShape(topEnd = 6.dp)
+                                )
                                 .padding(horizontal = 6.dp, vertical = 3.dp)
                         )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "front" to R.string.wallet_card_face_front,
+                                "back" to R.string.wallet_card_face_back
+                            ).forEach { (sideKey, sideLabelRes) ->
+                                val isSideActive = image.side == sideKey
+                                Surface(
+                                    onClick = {
+                                        onAssignSide(image.id, if (isSideActive) null else sideKey)
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("form_media_side_${index}_$sideKey"),
+                                    shape = CircleShape,
+                                    color = if (isSideActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(sideLabelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isSideActive) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSideActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Text(
                             text = image.name.ifBlank { image.source.ifBlank { stringResource(R.string.detail_image_fallback_name, index + 1) } },
@@ -2435,18 +2812,10 @@ private fun formatImageUploadTime(timestamp: Long, unknownLabel: String): String
         .format(java.util.Date(normalizedTimestamp))
 }
 
-private fun formatFileSize(bytes: Long): String {
-    val value = bytes.coerceAtLeast(0L)
-    return when {
-        value < 1024 -> "$value B"
-        value < 1024L * 1024 -> String.format(java.util.Locale.CHINA, "%.1f KB", value / 1024.0)
-        value < 1024L * 1024 * 1024 -> String.format(java.util.Locale.CHINA, "%.1f MB", value / 1024.0 / 1024.0)
-        else -> String.format(java.util.Locale.CHINA, "%.1f GB", value / 1024.0 / 1024.0 / 1024.0)
-    }
-}
+private fun formatFileSize(bytes: Long): String = WalletFormatters.formatFileSize(bytes)
 
 /**
- * 组装待保存的卡片对象
+ * 组装待保存的卡片对象（新建卡片自动记录 createdAt，完整保存时自动清除 isInitialScan）
  */
 private fun buildSavedCard(
     cardId: String?,
@@ -2471,7 +2840,8 @@ private fun buildSavedCard(
     lastTime: Long?,
     equity: String,
     remark: String,
-    cardImages: List<CardImageAsset>
+    cardImages: List<CardImageAsset>,
+    isInitialScan: Boolean = false
 ): SharedCard {
     // 编辑时首次切换为已达标，需要同时完成当前周期并顺延年费日期。
     val finalNextAnnualFeeTime = if (
@@ -2483,6 +2853,12 @@ private fun buildSavedCard(
         CardReminderRules.timestampByAddingOneYear(nextAnnualFeeCollectionTime)
     } else {
         nextAnnualFeeCollectionTime
+    }
+
+    val preservedCreatedAt = if (originalCard != null) {
+        originalCard.createdAt
+    } else {
+        System.currentTimeMillis()
     }
 
     return SharedCard(
@@ -2508,6 +2884,9 @@ private fun buildSavedCard(
         equity = equity.trim(),
         remark = remark.trim(),
         isFavorite = originalCard?.isFavorite ?: false,
+        sortOrder = originalCard?.sortOrder,
+        createdAt = preservedCreatedAt,
+        isInitialScan = isInitialScan,
         cardImages = cardImages,
         extraFields = originalCard?.extraFields.orEmpty()
     )
@@ -2828,7 +3207,12 @@ fun CameraScanLayout(
     onBack: () -> Unit,
     onSwitchManual: () -> Unit,
     tempCardId: String,
-    onCardScanned: (String, String, String?) -> Unit,
+    onCardScanned: (
+        detection: CardScanDetection,
+        imagePath: String?,
+        lowResAsset: CardImageAsset?,
+        quickSaveInitialScan: Boolean
+    ) -> Unit,
     scanTitle: String = stringResource(R.string.form_camera_title),
     secondaryActionText: String = stringResource(R.string.form_camera_manual_action),
     secondaryActionUseNfcIcon: Boolean = false
@@ -2840,6 +3224,10 @@ fun CameraScanLayout(
         val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
         val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
         val streamTextRecognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+        val consensusTracker = remember { CardScanConsensusTracker(requiredFrames = 2, windowMs = 2600L) }
+        val latestRoiBitmapRef = remember { AtomicReference<Bitmap?>(null) }
+        val latestDetectionRef = remember { AtomicReference<CardScanDetection?>(null) }
+        var livePreviewHint by remember { mutableStateOf("") }
 
         DisposableEffect(Unit) {
             onDispose {
@@ -2847,6 +3235,7 @@ fun CameraScanLayout(
                 cameraProviderRef.getAndSet(null)?.unbindAll()
                 analysisExecutor.shutdownNow()
                 streamTextRecognizer.close()
+                latestRoiBitmapRef.getAndSet(null)?.let { if (!it.isRecycled) it.recycle() }
             }
         }
 
@@ -2891,8 +3280,33 @@ fun CameraScanLayout(
                 .build()
         }
 
-        fun takePhotoAndRecognize(ctx: android.content.Context) {
+        fun takePhotoAndRecognize(ctx: android.content.Context, quickSaveInitialScan: Boolean = false) {
             if (isCapturing || disposed.get()) return
+
+            // 「直接保存（初始扫描）」优先复用实时取景框最新帧瞬时落盘（<100ms），避免暗光慢对焦或离线模型阻塞
+            if (quickSaveInitialScan) {
+                val cachedRoi = latestRoiBitmapRef.getAndSet(null)
+                if (cachedRoi != null && !cachedRoi.isRecycled) {
+                    isCapturing = true
+                    isScannedTriggered = true
+                    Thread {
+                        val lowRes = try {
+                            CardImageCodec.encodeScanSnapshot(cachedRoi, side = "front")
+                        } finally {
+                            if (!cachedRoi.isRecycled) cachedRoi.recycle()
+                        }
+                        val cachedDet = latestDetectionRef.get() ?: CardScanDetection()
+                        ContextCompat.getMainExecutor(ctx).execute {
+                            if (disposed.get()) return@execute
+                            isCapturing = false
+                            VibrationUtils.vibrate(ctx, 80)
+                            onCardScanned(cachedDet, null, lowRes, true)
+                        }
+                    }.start()
+                    return
+                }
+            }
+
             isCapturing = true
 
             val rawFile = try {
@@ -2915,19 +3329,24 @@ fun CameraScanLayout(
                         }
                         Thread {
                             var croppedPath: String? = null
-                            val parsed = try {
-                                val photoTextRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                                try {
-                                    recognizeCardPhoto(rawFile, photoTextRecognizer)
-                                } finally {
-                                    photoTextRecognizer.close()
-                                }
+                            var lowResAsset: CardImageAsset? = null
+                            val detection = try {
+                                if (!disposed.get()) {
+                                    recognizeCardPhotoDetection(
+                                        rawFile = rawFile,
+                                        recognizer = streamTextRecognizer,
+                                        fastSinglePass = quickSaveInitialScan
+                                    )
+                                } else null
                             } catch (e: Exception) {
                                 e.printStackTrace()
                                 null
                             } finally {
                                 if (!disposed.get()) {
                                     croppedPath = cropCardImage(ctx, rawFile, tempCardId)
+                                    lowResAsset = croppedPath?.let { path ->
+                                        CardImageCodec.encodeScanSnapshotFromFile(File(path), side = "front")
+                                    } ?: CardImageCodec.encodeScanSnapshotFromFile(rawFile, side = "front")
                                 }
                                 runCatching { rawFile.delete() }
                             }
@@ -2943,15 +3362,17 @@ fun CameraScanLayout(
                                     return@execute
                                 }
                                 isCapturing = false
+                                isScannedTriggered = true
                                 VibrationUtils.vibrate(ctx, 100)
-                                if (parsed != null) {
-                                    val (cardNo, expiry) = parsed
-                                    Toast.makeText(ctx, ctx.getString(R.string.form_camera_recognized), Toast.LENGTH_SHORT).show()
-                                    onCardScanned(cardNo, expiry, croppedPath)
-                                } else {
-                                    Toast.makeText(ctx, ctx.getString(R.string.form_camera_saved_photo_only), Toast.LENGTH_LONG).show()
-                                    onCardScanned("", "", croppedPath)
+                                val finalDetection = detection ?: CardScanDetection()
+                                if (!quickSaveInitialScan) {
+                                    if (finalDetection.cardNumber.isNotBlank()) {
+                                        Toast.makeText(ctx, ctx.getString(R.string.form_camera_recognized), Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(ctx, ctx.getString(R.string.form_camera_saved_photo_only), Toast.LENGTH_LONG).show()
+                                    }
                                 }
+                                onCardScanned(finalDetection, croppedPath, lowResAsset, quickSaveInitialScan)
                             }
                         }.start()
                     }
@@ -2999,41 +3420,86 @@ fun CameraScanLayout(
                                     isScannedTriggered ||
                                     isCapturing ||
                                     analysisInFlight.get() ||
-                                    now - lastAnalysisAtMillis.get() < 650L
+                                    now - lastAnalysisAtMillis.get() < 380L
                                 ) {
                                     imageProxy.close()
                                     return@setAnalyzer
                                 }
 
-                                val mediaImage = imageProxy.image
-                                if (mediaImage != null) {
-                                    analysisInFlight.set(true)
-                                    lastAnalysisAtMillis.set(now)
-                                    val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                                    try {
-                                        streamTextRecognizer.process(inputImage)
-                                            .addOnSuccessListener(mainExecutor) { visionText ->
-                                                if (disposed.get()) return@addOnSuccessListener
-                                                val text = visionText.text
-                                                val parsed = parseCardInfoFromText(text)
-                                                if (parsed != null && !isScannedTriggered && !isCapturing) {
-                                                    isScannedTriggered = true
-                                                    val (cardNo, expiry) = parsed
-                                                    VibrationUtils.vibrate(ctx, 100)
-                                                    // 自动流解析无法提取裁剪图，代入 null
-                                                    onCardScanned(cardNo, expiry, null)
-                                                }
-                                            }
-                                            .addOnCompleteListener {
-                                                analysisInFlight.set(false)
-                                                imageProxy.close()
-                                            }
-                                    } catch (_: Exception) {
-                                        analysisInFlight.set(false)
-                                        imageProxy.close()
-                                    }
-                                } else {
+                                analysisInFlight.set(true)
+                                lastAnalysisAtMillis.set(now)
+                                val roiBitmap = try {
+                                    val rawBmp = imageProxy.toBitmap()
+                                    val roi = CardOcrAnalyzer.extractCardRoiBitmap(
+                                        source = rawBmp,
+                                        rotationDegrees = imageProxy.imageInfo.rotationDegrees,
+                                        widthRatio = 0.88f,
+                                        centerYRatio = 0.48f
+                                    )
+                                    if (roi !== rawBmp && !rawBmp.isRecycled) rawBmp.recycle()
+                                    roi
+                                } catch (_: Exception) {
+                                    null
+                                } finally {
                                     imageProxy.close()
+                                }
+
+                                if (roiBitmap == null) {
+                                    analysisInFlight.set(false)
+                                    return@setAnalyzer
+                                }
+
+                                // 缓存最新一帧低清 ROI 副本供「直接保存（初始扫描）」零等待取用
+                                runCatching {
+                                    val snapshotCopy = roiBitmap.copy(Bitmap.Config.RGB_565, false)
+                                    if (snapshotCopy != null) {
+                                        latestRoiBitmapRef.getAndSet(snapshotCopy)?.let { old ->
+                                            if (!old.isRecycled) old.recycle()
+                                        }
+                                    }
+                                }
+
+                                try {
+                                    val inputImage = InputImage.fromBitmap(roiBitmap, 0)
+                                    streamTextRecognizer.process(inputImage)
+                                        .addOnSuccessListener(analysisExecutor) { visionText ->
+                                            try {
+                                                if (disposed.get() || isScannedTriggered || isCapturing) return@addOnSuccessListener
+                                                val detection = CardOcrAnalyzer.analyzeVisionText(visionText, roiBitmap.height)
+                                                if (detection != null) {
+                                                    latestDetectionRef.set(detection)
+                                                }
+                                                val hint = buildList {
+                                                    detection?.bank?.takeIf { it.isNotBlank() }?.let(::add)
+                                                    detection?.cardNumber?.takeIf { it.isNotBlank() }?.let { add("•••• ${it.takeLast(4)}") }
+                                                    detection?.valid?.takeIf { it.isNotBlank() }?.let(::add)
+                                                }.joinToString(" · ")
+                                                val locked = consensusTracker.onFrame(detection)
+                                                val lowResSnapshot = if (locked != null) {
+                                                    CardImageCodec.encodeScanSnapshot(roiBitmap, side = "front")
+                                                } else null
+
+                                                mainExecutor.execute {
+                                                    if (disposed.get()) return@execute
+                                                    if (hint.isNotEmpty()) livePreviewHint = hint
+                                                    if (locked != null && !isScannedTriggered && !isCapturing) {
+                                                        isScannedTriggered = true
+                                                        VibrationUtils.vibrate(ctx, 100)
+                                                        onCardScanned(locked, null, lowResSnapshot, false)
+                                                    }
+                                                }
+                                            } finally {
+                                                if (!roiBitmap.isRecycled) roiBitmap.recycle()
+                                                analysisInFlight.set(false)
+                                            }
+                                        }
+                                        .addOnFailureListener(analysisExecutor) {
+                                            if (!roiBitmap.isRecycled) roiBitmap.recycle()
+                                            analysisInFlight.set(false)
+                                        }
+                                } catch (_: Exception) {
+                                    if (!roiBitmap.isRecycled) roiBitmap.recycle()
+                                    analysisInFlight.set(false)
                                 }
                             }
 
@@ -3134,7 +3600,24 @@ fun CameraScanLayout(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (livePreviewHint.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Text(
+                            text = livePreviewHint,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 Text(
                     text = stringResource(R.string.scan_align),
@@ -3181,54 +3664,88 @@ fun CameraScanLayout(
             )
         }
 
-        // 底部操控区：快门拍照 + 手动输入
+        // 底部操控区：快门拍照 + 一键快存「初始扫描」 + 手动输入
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 快门拍照大按钮
             Box(
                 modifier = Modifier
-                    .size(76.dp)
-                    .background(
-                        color = GoldPrimary,
-                        shape = CircleShape
-                    )
+                    .size(74.dp)
+                    .background(color = GoldPrimary, shape = CircleShape)
                     .border(4.dp, Color.White, CircleShape)
                     .shadow(elevation = 8.dp, shape = CircleShape)
-                    .clickable {
-                        takePhotoAndRecognize(context)
-                    },
+                    .clickable { takePhotoAndRecognize(context, quickSaveInitialScan = false) },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.PhotoCamera,
                     contentDescription = stringResource(R.string.form_camera_shutter_cd),
                     tint = Color.White,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
 
-            // 切换手动直接填写按钮
-            TextButton(
-                onClick = onSwitchManual,
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.35f), shape = RoundedCornerShape(20.dp))
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (secondaryActionUseNfcIcon) Icons.Default.Nfc else Icons.Default.Edit,
-                    contentDescription = secondaryActionText,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(secondaryActionText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Surface(
+                    onClick = { takePhotoAndRecognize(context, quickSaveInitialScan = true) },
+                    shape = CircleShape,
+                    color = Color(0xFFD97706).copy(alpha = 0.92f),
+                    modifier = Modifier.testTag("camera_quick_save_initial_scan")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.wallet_quick_save_initial_scan),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onSwitchManual,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (secondaryActionUseNfcIcon) Icons.Default.Nfc else Icons.Default.Edit,
+                            contentDescription = secondaryActionText,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = secondaryActionText,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
 
@@ -3253,63 +3770,99 @@ fun CameraScanLayout(
 }
 
 /**
- * 高清拍照后做多区域 OCR。复杂花纹卡面直接识别整图容易被背景和装饰文字干扰，
- * 因此按「卡片框区域 -> 卡号常见区域 -> 对比度增强区域 -> 全图兜底」逐级尝试。
+ * 高清拍照多区域 OCR 聚合识别（复用共享 TextRecognizer 实例）。
  */
-fun recognizeCardPhoto(rawFile: File, recognizer: TextRecognizer): Pair<String, String>? {
+fun recognizeCardPhotoDetection(
+    rawFile: File,
+    recognizer: TextRecognizer,
+    fastSinglePass: Boolean = false
+): CardScanDetection? {
     val ownedBitmaps = mutableListOf<Bitmap>()
     val candidates = mutableListOf<Bitmap>()
 
     fun own(bitmap: Bitmap?): Bitmap? {
-        if (bitmap != null) {
-            ownedBitmaps.add(bitmap)
-        }
+        if (bitmap != null) ownedBitmaps.add(bitmap)
         return bitmap
     }
 
     fun addCandidate(bitmap: Bitmap?) {
-        if (bitmap != null) {
-            candidates.add(bitmap)
-        }
+        if (bitmap != null) candidates.add(bitmap)
     }
 
     return try {
-        val fullBitmap = own(decodeOrientedBitmap(rawFile, maxDimension = 2400)) ?: return null
-        val cardBitmap = own(cropCenteredCardBitmap(fullBitmap, widthRatio = 0.90f, centerYRatio = 0.52f))
-        val numberBand = own(cardBitmap?.let { cropRelativeBitmap(it, 0.04f, 0.34f, 0.96f, 0.72f) })
-        val lowerBand = own(cardBitmap?.let { cropRelativeBitmap(it, 0.04f, 0.48f, 0.96f, 0.88f) })
-        val enhancedCard = own(cardBitmap?.let { createHighContrastBitmap(it) })
-        val enhancedNumberBand = own(numberBand?.let { createHighContrastBitmap(it) })
-        val enlargedNumberBand = own(numberBand?.let { createScaledBitmapForOcr(it, maxWidth = 1800) })
-
+        val fullBitmap = own(decodeOrientedBitmap(rawFile, maxDimension = if (fastSinglePass) 1280 else 2400)) ?: return null
+        val cardBitmap = own(cropCenteredCardBitmap(fullBitmap, widthRatio = 0.90f, centerYRatio = 0.50f))
         addCandidate(cardBitmap)
-        addCandidate(numberBand)
-        addCandidate(enlargedNumberBand)
-        addCandidate(enhancedNumberBand)
-        addCandidate(lowerBand)
-        addCandidate(enhancedCard)
-        addCandidate(fullBitmap)
+        if (!fastSinglePass) {
+            val numberBand = own(cardBitmap?.let { cropRelativeBitmap(it, 0.04f, 0.30f, 0.96f, 0.74f) })
+            val lowerBand = own(cardBitmap?.let { cropRelativeBitmap(it, 0.04f, 0.46f, 0.96f, 0.90f) })
+            val enhancedCard = own(cardBitmap?.let { createHighContrastBitmap(it) })
+            val enhancedNumberBand = own(numberBand?.let { createHighContrastBitmap(it) })
+            val enlargedNumberBand = own(numberBand?.let { createScaledBitmapForOcr(it, maxWidth = 1800) })
 
+            addCandidate(numberBand)
+            addCandidate(enlargedNumberBand)
+            addCandidate(enhancedNumberBand)
+            addCandidate(lowerBand)
+            addCandidate(enhancedCard)
+            addCandidate(fullBitmap)
+        }
+
+        val detections = mutableListOf<CardScanDetection>()
         val allText = StringBuilder()
+        val perPassTimeoutMs = if (fastSinglePass) 1200L else 1800L
         for (candidate in candidates) {
-            val text = try {
-                Tasks.await(recognizer.process(InputImage.fromBitmap(candidate, 0))).text
-            } catch (e: Exception) {
-                ""
-            }
-            if (text.isNotBlank()) {
-                allText.appendLine(text)
-                parseCardInfoFromText(text)?.let { return it }
+            val visionText = try {
+                Tasks.await(
+                    recognizer.process(InputImage.fromBitmap(candidate, 0)),
+                    perPassTimeoutMs,
+                    java.util.concurrent.TimeUnit.MILLISECONDS
+                )
+            } catch (_: Exception) {
+                // 离线设备或首次未下载 GMS OCR 模型时立即熔断超时，绝不阻塞保存流程
+                break
+            } ?: continue
+            if (visionText.text.isNotBlank()) {
+                allText.appendLine(visionText.text)
+                CardOcrAnalyzer.analyzeVisionText(visionText, candidate.height)?.let { det ->
+                    detections.add(det)
+                    if (det.hasValidPan && det.valid.isNotEmpty() && det.bank.isNotEmpty()) {
+                        return det
+                    }
+                }
             }
         }
-        parseCardInfoFromText(allText.toString())
+        val combined = CardOcrAnalyzer.analyzeText(allText.toString())
+        val bestPanDet = (detections + listOfNotNull(combined))
+            .filter { it.hasValidPan }
+            .maxByOrNull { it.score }
+        if (bestPanDet != null) {
+            val bestValid = bestPanDet.valid.ifEmpty {
+                detections.firstOrNull { it.valid.isNotEmpty() }?.valid ?: combined?.valid.orEmpty()
+            }
+            val bestBank = bestPanDet.bank.ifEmpty {
+                detections.firstOrNull { it.bank.isNotEmpty() }?.bank ?: combined?.bank.orEmpty()
+            }
+            val (country, currency) = CardOcrAnalyzer.inferRegionAndCurrency(bestBank, bestPanDet.cardNumber)
+            bestPanDet.copy(
+                valid = bestValid,
+                bank = bestBank,
+                country = bestPanDet.country.ifEmpty { country },
+                currency = bestPanDet.currency.ifEmpty { currency }
+            )
+        } else {
+            combined ?: detections.maxByOrNull { it.score }
+        }
     } finally {
         ownedBitmaps.forEach { bitmap ->
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
+}
+
+fun recognizeCardPhoto(rawFile: File, recognizer: TextRecognizer): Pair<String, String>? {
+    val det = recognizeCardPhotoDetection(rawFile, recognizer) ?: return null
+    return if (det.cardNumber.isNotEmpty()) det.cardNumber to det.valid else null
 }
 
 private fun decodeOrientedBitmap(rawFile: File, maxDimension: Int = 2400): Bitmap? {
@@ -3451,190 +4004,11 @@ fun cropCardImage(context: android.content.Context, rawFile: File, cardId: Strin
     return null
 }
 
-/**
- * 从识别出的文本中智能过滤匹配卡号及有效期
- */
 fun parseCardInfoFromText(text: String): Pair<String, String>? {
-    val normalizedTexts = listOf(text, normalizeOcrDigitLikeText(text)).distinct()
-    val candidates = linkedSetOf<String>()
-
-    normalizedTexts.forEach { candidateText ->
-        candidateText.lineSequence().forEach { line ->
-            collectCardNumberCandidatesFromLine(line, candidates)
-        }
-        collectCardNumberCandidatesFromDenseText(candidateText, candidates)
-    }
-
-    for (candidate in candidates) {
-        // 对识别到的潜在卡号执行 Luhn 校验过滤，防噪点和错码。
-        if (candidate.length in 13..19 && luhnCheck(candidate)) {
-            val expiry = findExpiryFromText(text).ifEmpty { findExpiryFromText(normalizeOcrDigitLikeText(text)) }
-            return Pair(candidate, expiry)
-        }
-    }
-    return null
+    val det = CardOcrAnalyzer.analyzeText(text) ?: return null
+    return if (det.hasValidPan) det.cardNumber to det.valid else null
 }
 
-private fun collectCardNumberCandidatesFromLine(line: String, output: MutableSet<String>) {
-    val digitGroups = Regex("\\d+").findAll(line).map { it.value }.toList()
-    for (start in digitGroups.indices) {
-        val builder = StringBuilder()
-        for (index in start until digitGroups.size) {
-            builder.append(digitGroups[index])
-            val value = builder.toString()
-            when {
-                value.length in 13..19 -> output.add(value)
-                value.length > 19 -> break
-            }
-        }
-    }
+fun luhnCheck(number: String): Boolean = CardOcrAnalyzer.luhnCheck(number)
 
-    val compact = line.replace("\\s".toRegex(), "").replace("-", "")
-    if (compact.length in 13..19 && compact.all { it.isDigit() }) {
-        output.add(compact)
-    }
-}
-
-private fun collectCardNumberCandidatesFromDenseText(text: String, output: MutableSet<String>) {
-    val pattern = Regex("(?:\\d[\\s\\-·•]*){13,23}")
-    pattern.findAll(text).forEach { match ->
-        val digits = match.value.filter { it.isDigit() }
-        if (digits.length in 13..19) {
-            output.add(digits)
-        } else if (digits.length > 19) {
-            for (start in 0..(digits.length - 13)) {
-                for (length in 13..19) {
-                    if (start + length <= digits.length) {
-                        output.add(digits.substring(start, start + length))
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun normalizeOcrDigitLikeText(text: String): String {
-    return buildString(text.length) {
-        text.forEach { char ->
-            append(
-                when (char) {
-                    '０' -> '0'
-                    '１' -> '1'
-                    '２' -> '2'
-                    '３' -> '3'
-                    '４' -> '4'
-                    '５' -> '5'
-                    '６' -> '6'
-                    '７' -> '7'
-                    '８' -> '8'
-                    '９' -> '9'
-                    'O', 'o', 'D' -> '0'
-                    'I', 'l', '|', '!' -> '1'
-                    'S', 's' -> '5'
-                    'B' -> '8'
-                    else -> char
-                }
-            )
-        }
-    }
-}
-
-/**
- * 银行卡标准卡号 Luhn 逻辑校验算法
- */
-fun luhnCheck(number: String): Boolean {
-    var sum = 0
-    var alternate = false
-    for (i in number.length - 1 downTo 0) {
-        var n = Character.getNumericValue(number[i])
-        if (alternate) {
-            n *= 2
-            if (n > 9) {
-                n = n % 10 + 1
-            }
-        }
-        sum += n
-        alternate = !alternate
-    }
-    return sum % 10 == 0
-}
-
-/**
- * 从文本中正则扫描符合 MM/YY 格式的有效期字段
- */
-fun findExpiryFromText(text: String): String {
-    val keywordPattern = Regex("(?i)(EXP|VALID|THRU|VALID\\s+THRU|有效期)\\D{0,12}(0[1-9]|1[0-2])\\D{0,4}(\\d{2}|\\d{4})")
-    keywordPattern.find(text)?.let { match ->
-        return formatExpiryValue(match.groupValues[2], match.groupValues[3])
-    }
-
-    val separatedPattern = Regex("(?<!\\d)(0[1-9]|1[0-2])\\s*[/\\.\\-]\\s*(\\d{2}|\\d{4})(?!\\d)")
-    separatedPattern.find(text)?.let { match ->
-        return formatExpiryValue(match.groupValues[1], match.groupValues[2])
-    }
-
-    return ""
-}
-
-private fun formatExpiryValue(month: String, year: String): String {
-    val finalYear = if (year.length == 4) year.takeLast(2) else year
-    return "${month.padStart(2, '0')}/$finalYear"
-}
-
-/**
- * 手势捏合缩放（Pinch-to-zoom）、双击还原与拖拽 pan 的大图渲染组件
- */
-@Composable
-private fun ZoomableImage(
-    bitmap: android.graphics.Bitmap,
-    contentDescription: String,
-    onScaleChanged: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var scale by remember(bitmap) { mutableStateOf(1f) }
-    var offset by remember(bitmap) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-
-    Box(
-        modifier = modifier
-            .clipToBounds()
-            .pointerInput(bitmap) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(1f, 5f)
-                    scale = newScale
-                    onScaleChanged(newScale)
-                    if (newScale > 1f) {
-                        offset += pan
-                    } else {
-                        offset = androidx.compose.ui.geometry.Offset.Zero
-                    }
-                }
-            }
-            .pointerInput(bitmap) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = androidx.compose.ui.geometry.Offset.Zero
-                        } else {
-                            scale = 2.5f
-                        }
-                        onScaleChanged(scale)
-                    }
-                )
-            }
-    ) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = contentDescription,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = scale,
-                    scaleY = scale,
-                    translationX = offset.x,
-                    translationY = offset.y
-                ),
-            contentScale = ContentScale.Fit
-        )
-    }
-}
+fun findExpiryFromText(text: String): String = CardOcrAnalyzer.extractBestExpiry(text)

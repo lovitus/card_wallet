@@ -1,18 +1,188 @@
 import SwiftUI
+import UIKit
 
-/// 卡片视图组件（1:1.586 比例）
+enum CreditCardPalette {
+    static func cardGradient(for brand: CardBrand, skin: WalletSkin = .classicBlue, colorScheme: ColorScheme = .dark) -> [Color] {
+        let brighten = colorScheme == .light ? 0.04 : 0.0
+        switch brand {
+        case .visa:
+            return [
+                Color(red: 0.11 + brighten, green: 0.16 + brighten, blue: 0.44 + brighten),
+                Color(red: 0.17 + brighten, green: 0.27 + brighten, blue: 0.62 + brighten),
+                Color(red: 0.07, green: 0.10, blue: 0.30)
+            ]
+        case .mastercard:
+            return [
+                Color(red: 0.13 + brighten, green: 0.14 + brighten, blue: 0.20 + brighten),
+                Color(red: 0.19 + brighten, green: 0.21 + brighten, blue: 0.30 + brighten),
+                Color(red: 0.08, green: 0.10, blue: 0.16)
+            ]
+        case .amex:
+            return [
+                Color(red: 0.03 + brighten, green: 0.28 + brighten, blue: 0.45 + brighten),
+                Color(red: 0.07 + brighten, green: 0.45 + brighten, blue: 0.68 + brighten),
+                Color(red: 0.02, green: 0.20, blue: 0.34)
+            ]
+        case .unionpay:
+            return [
+                Color(red: 0.44 + brighten, green: 0.08 + brighten, blue: 0.14 + brighten),
+                Color(red: 0.62 + brighten, green: 0.12 + brighten, blue: 0.20 + brighten),
+                Color(red: 0.28, green: 0.05, blue: 0.10)
+            ]
+        case .discover:
+            return [
+                Color(red: 0.45 + brighten, green: 0.23 + brighten, blue: 0.07 + brighten),
+                Color(red: 0.66 + brighten, green: 0.35 + brighten, blue: 0.10 + brighten),
+                Color(red: 0.30, green: 0.14, blue: 0.04)
+            ]
+        case .dinersClub:
+            return [
+                Color(red: 0.14 + brighten, green: 0.15 + brighten, blue: 0.17 + brighten),
+                Color(red: 0.23 + brighten, green: 0.24 + brighten, blue: 0.27 + brighten),
+                Color(red: 0.09, green: 0.09, blue: 0.11)
+            ]
+        case .jcb:
+            return [
+                Color(red: 0.06 + brighten, green: 0.18 + brighten, blue: 0.42 + brighten),
+                Color(red: 0.10 + brighten, green: 0.28 + brighten, blue: 0.58 + brighten),
+                Color(red: 0.04, green: 0.12, blue: 0.29)
+            ]
+        case .unknown:
+            switch skin {
+            case .classicBlue:
+                return [
+                    Color(red: 0.16 + brighten, green: 0.19 + brighten, blue: 0.29 + brighten),
+                    Color(red: 0.23 + brighten, green: 0.28 + brighten, blue: 0.42 + brighten),
+                    Color(red: 0.10, green: 0.12, blue: 0.20)
+                ]
+            case .iceBlue:
+                return [
+                    Color(red: 0.10 + brighten, green: 0.26 + brighten, blue: 0.38 + brighten),
+                    Color(red: 0.16 + brighten, green: 0.38 + brighten, blue: 0.54 + brighten),
+                    Color(red: 0.07, green: 0.17, blue: 0.27)
+                ]
+            case .forestGreen:
+                return [
+                    Color(red: 0.10 + brighten, green: 0.27 + brighten, blue: 0.21 + brighten),
+                    Color(red: 0.15 + brighten, green: 0.38 + brighten, blue: 0.29 + brighten),
+                    Color(red: 0.06, green: 0.18, blue: 0.14)
+                ]
+            }
+        }
+    }
+
+    static func rimColor(for brand: CardBrand, skin: WalletSkin = .classicBlue) -> Color {
+        switch brand {
+        case .visa:       return Color(hex: "#7A9BFF")
+        case .mastercard: return Color(hex: "#FFB088")
+        case .amex:       return Color(hex: "#6CE0FF")
+        case .unionpay:   return Color(hex: "#FF8A9A")
+        case .discover:   return Color(hex: "#FFB76B")
+        case .dinersClub: return Color(hex: "#D8DCE6")
+        case .jcb:        return Color(hex: "#7DB5FF")
+        case .unknown:    return skin.accentColor
+        }
+    }
+}
+
+struct CreditCardChipView: View {
+    var width: CGFloat = 32
+    var height: CGFloat = 24
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(3, width * 0.13), style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(hex: "#F4E2B8"),
+                            Color(hex: "#D4AF63"),
+                            Color(hex: "#A57E38")
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: width, height: height)
+                .overlay(
+                    RoundedRectangle(cornerRadius: max(3, width * 0.13), style: .continuous)
+                        .stroke(Color.white.opacity(0.45), lineWidth: 0.6)
+                )
+
+            VStack(spacing: max(2, height * 0.12)) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Rectangle()
+                        .fill(Color(hex: "#7D5B1E").opacity(0.45))
+                        .frame(width: width * 0.62, height: 0.7)
+                }
+            }
+        }
+    }
+}
+
+/// 渲染卡面自定义裁切正/背面图片（1.586:1 圆角填充）
+struct CardFacePhotoLayer: View {
+    let asset: CardImageAsset
+    @State private var image: UIImage?
+
+    private var cacheKey: String {
+        "face-\(asset.id)-\(asset.createdAt)-\(asset.data.utf8.count)"
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                } else {
+                    Color.black.opacity(0.18)
+                }
+            }
+        }
+        .task(id: cacheKey) {
+            if let cached = CardImageCache.shared.image(forKey: cacheKey) {
+                image = cached
+                return
+            }
+            let raw = asset.data
+            let decoded = await Task.detached(priority: .userInitiated) {
+                CardImageSizing.decodeThumbnail(dataString: raw, maxPixels: 960)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                CardImageCache.shared.setImage(decoded, forKey: cacheKey)
+            }
+            image = decoded
+        }
+    }
+}
+
+/// Apple Card / Apple Wallet 风格卡片视图组件（1:1.586 比例，支持正背面 3D 翻转与实拍裁切卡面）
 struct CreditCardView: View {
     let card: SharedCard
-    var onTap: (() -> Void)?
-    var onCopyCardNumber: (() -> Void)?
+    var allowsFlip = false
+    var onTap: (() -> Void)? = nil
+    var onCopyCardNumber: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(LocalCardPreferences.walletSkinKey) private var walletSkinRaw = WalletSkin.classicBlue.rawValue
+
     @State private var isShowingNumber = false
     @State private var isShowingCVV = false
-    @State private var remainingShowSeconds = 5.0
-    @State private var countdownTimer: Timer?
+    @State private var numberCountdownProgress: CGFloat = 1.0
+    @State private var numberHideTask: Task<Void, Never>?
     @State private var cvvHideTask: Task<Void, Never>?
+    @State private var isFlipped = false
     @State private var isPressed = false
+
+    private var currentSkin: WalletSkin {
+        LocalCardPreferences.currentSkin(rawValue: walletSkinRaw)
+    }
 
     private var brand: CardBrand {
         CardBrand.detect(from: card.cardNumber, level: card.level)
@@ -20,128 +190,143 @@ struct CreditCardView: View {
 
     private var isDebitCard: Bool { card.cardCategory == "debit" }
 
-    private var brandGradient: [Color] {
-        switch brand {
-        case .visa:
-            return [Color(hex: "#1A1F71"), Color(hex: "#2B3DA0"), Color(hex: "#0D1156")]
-        case .mastercard:
-            return [Color(hex: "#1A1A2E"), Color(hex: "#16213E"), Color(hex: "#0F3460")]
-        case .amex:
-            return [Color(hex: "#00416A"), Color(hex: "#007BC1"), Color(hex: "#003554")]
-        case .unionpay:
-            return [Color(hex: "#8B0000"), Color(hex: "#CC0000"), Color(hex: "#5C0000")]
-        case .discover:
-            return [Color(hex: "#8B3A00"), Color(hex: "#CC5500"), Color(hex: "#5C2400")]
-        case .dinersClub:
-            return [Color(hex: "#1A1A1A"), Color(hex: "#2D2D2D"), Color(hex: "#0D0D0D")]
-        case .jcb:
-            return [Color(hex: "#002266"), Color(hex: "#003399"), Color(hex: "#001A4D")]
-        case .unknown:
-            return [Color(hex: "#1C1C3A"), Color(hex: "#2A2A4A"), Color(hex: "#0E0E25")]
-        }
+    private var gradientColors: [Color] {
+        CreditCardPalette.cardGradient(for: brand, skin: currentSkin, colorScheme: colorScheme)
     }
 
-    private var glowColor: Color {
-        switch brand {
-        case .visa:       return Color(hex: "#4060FF")
-        case .mastercard: return Color(hex: "#FF6B6B")
-        case .amex:       return Color(hex: "#00BFFF")
-        case .unionpay:   return Color(hex: "#FF4444")
-        case .discover:   return Color(hex: "#FF8800")
-        case .dinersClub: return Color.white
-        case .jcb:        return Color(hex: "#4488FF")
-        case .unknown:    return Color.blue
-        }
+    private var rimColor: Color {
+        CreditCardPalette.rimColor(for: brand, skin: currentSkin)
     }
 
     var body: some View {
-
         ZStack {
-            // 1. 渐变底层
-            RoundedRectangle(cornerRadius: 20)
-                .fill(
-                    LinearGradient(
-                        colors: brandGradient,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-            // 2. 液态玻璃高光层
-            RoundedRectangle(cornerRadius: 20)
-                .fill(
+            if !isFlipped {
+                frontFaceView
+            } else {
+                backFaceView
+                    .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .aspectRatio(1.586, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.18),
-                            Color.white.opacity(0.05),
-                            Color.clear
+                            Color.white.opacity(colorScheme == .dark ? 0.36 : 0.50),
+                            rimColor.opacity(0.32),
+                            Color.white.opacity(0.10)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
-                    )
+                    ),
+                    lineWidth: 1.0
                 )
+        )
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.44 : 0.20),
+            radius: 14,
+            x: 0,
+            y: 8
+        )
+        .shadow(
+            color: rimColor.opacity(colorScheme == .dark ? 0.18 : 0.10),
+            radius: 6,
+            x: 0,
+            y: 2
+        )
+        .rotation3DEffect(
+            .degrees(isFlipped ? 180 : 0),
+            axis: (x: 0, y: 1, z: 0),
+            perspective: 0.45
+        )
+        .scaleEffect(isPressed ? 0.98 : 1.0)
+        .animation(.spring(duration: 0.25, bounce: 0.25), value: isPressed)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .modifier(OptionalCardTapModifier(onTap: onTap, isPressed: $isPressed))
+        .onDisappear {
+            numberHideTask?.cancel(); numberHideTask = nil
+            cvvHideTask?.cancel(); cvvHideTask = nil
+            isShowingNumber = false
+            isShowingCVV = false
+        }
+    }
 
-            // 3. 底部装饰流光横条
-            VStack {
-                Spacer()
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.clear, glowColor.opacity(0.15), Color.clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(height: 1.5)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 48)
+    // MARK: - 正面视图
+    private var frontFaceView: some View {
+        ZStack {
+            metallicSurfaceBackground
+
+            if let frontAsset = card.frontImageAsset {
+                CardFacePhotoLayer(asset: frontAsset)
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.45),
+                        Color.clear,
+                        Color.black.opacity(0.62)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
 
-            // 5. 卡片内容
             VStack(alignment: .leading, spacing: 0) {
-                // 顶部：银行 + 品牌图标
-                HStack(alignment: .top) {
-                    WalletBankLogo(bank: card.bank, country: card.country, onCard: true, width: 32, height: 28).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(card.bank)
+                // 顶部：适用 Apple Wallet 堆叠露出区（~60pt）
+                HStack(alignment: .top, spacing: 10) {
+                    WalletBankLogo(bank: card.bank, country: card.country, onCard: true, width: 30, height: 26)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(card.displayBankTitle)
                             .font(.system(.headline, design: .rounded, weight: .bold))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                        if let alias = card.alias, !alias.isEmpty {
-                            Text(alias)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.white.opacity(0.65))
+
+                        HStack(spacing: 6) {
+                            if let alias = card.alias, !alias.isEmpty {
+                                Text(alias)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.75))
+                                    .lineLimit(1)
+                            }
+                            Text(isDebitCard ? "储蓄卡" : "信用卡")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(isDebitCard ? Color(hex: "#FFE082") : Color.white.opacity(0.9))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule().fill(Color.white.opacity(0.16))
+                                )
+                            if card.isInitialScan {
+                                initialScanPill
+                            }
                         }
-                        // 卡类型徽章
-                        Text(isDebitCard ? "储蓄卡" : "信用卡")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(isDebitCard ? Color(hex: "#FFD700") : Color.blue)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule().fill(isDebitCard ? Color(hex: "#FFD700").opacity(0.2) : Color.blue.opacity(0.2))
-                            )
                     }
-                    Spacer()
-                    CardBrandIcon(brand: brand, size: 32, isForCardFace: true)
+
+                    Spacer(minLength: 4)
+
+                    CardBrandIcon(brand: brand, size: 30, isForCardFace: true)
                 }
-                .padding(.top, 18)
+                .padding(.top, 16)
                 .padding(.horizontal, 20)
 
-                // 芯片移至左侧，避开右侧的 CardBrandIcon
-                chipDecoration
-                    .padding(.leading, 20)
-                    .padding(.top, 10)
+                HStack(spacing: 8) {
+                    CreditCardChipView(width: 32, height: 24)
+                    Image(systemName: "wave.3.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                }
+                .padding(.leading, 20)
+                .padding(.top, 10)
 
-                Spacer()
-
+                Spacer(minLength: 6)
 
                 // 中部：卡号
                 HStack(alignment: .center, spacing: 10) {
-                    if let onCopyCardNumber {
-                        Button {
-                            onCopyCardNumber()
-                        } label: {
+                    if let onCopyCardNumber, !cleanDigits.isEmpty {
+                        Button(action: onCopyCardNumber) {
                             cardNumberLabel
                         }
                         .buttonStyle(.plain)
@@ -150,14 +335,14 @@ struct CreditCardView: View {
                         cardNumberLabel
                     }
 
-                    Button {
-                        toggleNumberVisibility()
-                    } label: {
-                        Image(systemName: isShowingNumber ? "eye.slash.fill" : "eye.fill")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white.opacity(0.7))
+                    if !cleanDigits.isEmpty {
+                        Button(action: toggleNumberVisibility) {
+                            Image(systemName: isShowingNumber ? "eye.slash.fill" : "eye.fill")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.white.opacity(0.78))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
 
                     if isShowingNumber {
                         countdownRing
@@ -165,140 +350,303 @@ struct CreditCardView: View {
                 }
                 .padding(.horizontal, 20)
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                // 底部：有效期 + CVV + 年费状态
-                HStack(alignment: .bottom) {
-                    HStack(spacing: 24) {
-                        VStack(alignment: .leading, spacing: 3) {
+                // 底部：有效期 + CVV + 状态 + 额度 / 翻转按钮
+                HStack(alignment: .bottom, spacing: 10) {
+                    HStack(spacing: 18) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("VALID THRU")
                                 .font(.system(size: 7, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.5))
-                                .tracking(1.5)
-                            Text(card.valid ?? "--/--")
+                                .foregroundColor(.white.opacity(0.55))
+                                .tracking(1.3)
+                            Text(displayValidText)
                                 .font(.system(.caption, design: .monospaced, weight: .semibold))
                                 .foregroundColor(.white)
                         }
 
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("CVV")
                                 .font(.system(size: 7, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.5))
-                                .tracking(1.5)
-                            Button {
-                                toggleCVVVisibility()
-                            } label: {
+                                .foregroundColor(.white.opacity(0.55))
+                                .tracking(1.3)
+                            Button(action: toggleCVVVisibility) {
                                 HStack(spacing: 4) {
                                     Text(isShowingCVV ? (card.cvv ?? "•••") : "•••")
                                         .font(.system(.caption, design: .monospaced, weight: .semibold))
                                         .foregroundColor(.white)
                                     Image(systemName: isShowingCVV ? "eye.slash.fill" : "eye.fill")
                                         .font(.system(size: 10))
-                                        .foregroundColor(.white.opacity(0.7))
+                                        .foregroundColor(.white.opacity(0.72))
                                 }
                             }
                             .buttonStyle(.plain)
                         }
                     }
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     HStack(spacing: 4) {
                         expiryStatusBadge
                         annualFeeStatusBadge
                     }
 
-                    // 额度显示
                     if let limit = card.limit, limit > 0, !isDebitCard {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text("额度")
                                 .font(.system(size: 7, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.5))
-                                .tracking(1.5)
-                            Text(formatLimit(limit))
+                                .foregroundColor(.white.opacity(0.55))
+                                .tracking(1.2)
+                            Text(WalletCardRules.formatAmount(limit, currency: card.type))
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                                 .foregroundColor(.white)
+                                .lineLimit(1)
                         }
+                    }
+
+                    if allowsFlip {
+                        flipButton(label: "背面")
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 16)
+                .padding(.bottom, 15)
             }
-
-            // 6. 霓虹描边
-            RoundedRectangle(cornerRadius: 20)
-                .stroke(
-                    LinearGradient(
-                        colors: [glowColor.opacity(0.6), Color.white.opacity(0.2), glowColor.opacity(0.4)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.2
-                )
-        }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(1.586, contentMode: .fit)
-        .shadow(color: glowColor.opacity(0.35), radius: 20, x: 0, y: 10)
-        .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
-        .scaleEffect(isPressed ? 0.97 : 1.0)
-        .animation(.spring(duration: 0.25, bounce: 0.3), value: isPressed)
-        .onTapGesture {
-            onTap?()
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in isPressed = true }
-                .onEnded { _ in isPressed = false }
-        )
-        .onDisappear {
-            countdownTimer?.invalidate(); countdownTimer = nil
-            cvvHideTask?.cancel(); cvvHideTask = nil
-            isShowingNumber = false
-            isShowingCVV = false
         }
     }
 
-    // MARK: - 子视图
+    // MARK: - 背面视图（Apple Card / 实体卡磁条 + 签名条 + CVV + 裁切背面图）
+    private var backFaceView: some View {
+        ZStack {
+            metallicSurfaceBackground
+
+            if let backAsset = card.backImageAsset {
+                CardFacePhotoLayer(asset: backAsset)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.28), Color.clear, Color.black.opacity(0.72)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                VStack {
+                    HStack {
+                        if card.isInitialScan {
+                            initialScanPill
+                        }
+                        Spacer()
+                        if allowsFlip {
+                            flipButton(label: "正面")
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+
+                    Spacer()
+
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(card.displayBankTitle)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                            Text("\(card.displayCountryTitle) · \(displayCurrencyCode)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.white.opacity(0.78))
+                        }
+                        Spacer()
+                        backCVVPill
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 14)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    // 顶部磁条
+                    Rectangle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: "#0D0E12"), Color(hex: "#23262F"), Color(hex: "#101217")],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(height: 36)
+                        .padding(.top, 20)
+
+                    // 签名条 + 安全码
+                    HStack(spacing: 10) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.88), Color(hex: "#DCE1EA").opacity(0.85)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(height: 30)
+                            .overlay(alignment: .leading) {
+                                Text(cleanDigits.isEmpty ? "AUTHORIZED SIGNATURE" : "•••• \(String(cleanDigits.suffix(4)))")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(Color.black.opacity(0.55))
+                                    .padding(.leading, 10)
+                            }
+
+                        backCVVPill
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+
+                    Spacer(minLength: 6)
+
+                    // 账单/地区/级别精简摘要
+                    HStack(spacing: 14) {
+                        backMetaItem(title: "地区", value: card.displayCountryTitle)
+                        backMetaItem(title: "币种", value: displayCurrencyCode)
+                        if !isDebitCard {
+                            let days = WalletCardRules.interestFreeDays(card)
+                            backMetaItem(title: "免息期", value: days >= 0 ? "\(days)天" : "--")
+                        }
+                        if let level = card.level, !level.isEmpty {
+                            backMetaItem(title: "等级", value: level)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                    Spacer(minLength: 6)
+
+                    HStack(alignment: .center) {
+                        WalletBankLogo(bank: card.bank, country: card.country, onCard: true, width: 24, height: 20)
+                            .accessibilityHidden(true)
+                        Text(card.displayBankTitle)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.75))
+                            .lineLimit(1)
+                        if card.isInitialScan {
+                            initialScanPill
+                        }
+                        Spacer()
+                        if allowsFlip {
+                            flipButton(label: "正面")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 15)
+                }
+            }
+        }
+    }
+
+    // MARK: - 质感与子视图
+    private var metallicSurfaceBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: gradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            // 钛金属拉丝斜向柔光层
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(0.20),
+                    Color.white.opacity(0.04),
+                    Color.clear,
+                    rimColor.opacity(0.12)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            RadialGradient(
+                colors: [Color.white.opacity(0.14), .clear],
+                center: .topTrailing,
+                startRadius: 8,
+                endRadius: 220
+            )
+        }
+    }
+
+    private var initialScanPill: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "doc.viewfinder.fill")
+                .font(.system(size: 8, weight: .bold))
+            Text("初始扫描")
+                .font(.system(size: 9, weight: .bold))
+        }
+        .foregroundColor(Color(hex: "#2A1800"))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(Color(hex: "#FFC857")))
+    }
+
+    private func flipButton(label: String) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.48, dampingFraction: 0.82)) {
+                isFlipped.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 10, weight: .bold))
+                Text(LocalizedStringKey(label))
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .environment(\.colorScheme, .dark)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label == "背面" ? "翻转到背面" : "翻转到正面")
+    }
+
+    private var backCVVPill: some View {
+        Button(action: toggleCVVVisibility) {
+            HStack(spacing: 5) {
+                Text("CVV")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white.opacity(0.65))
+                Text(isShowingCVV ? (card.cvv ?? "•••") : "•••")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                Image(systemName: isShowingCVV ? "eye.slash.fill" : "eye.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.75))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func backMetaItem(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(LocalizedStringKey(title))
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundColor(.white.opacity(0.55))
+            Text(value)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .lineLimit(1)
+        }
+    }
 
     private var cardNumberLabel: some View {
         Text(formattedCardNumber())
             .font(.system(.title3, design: .monospaced, weight: .bold))
-            .foregroundColor(.white)
-            .tracking(2)
+            .foregroundColor(.white.opacity(cleanDigits.isEmpty ? 0.65 : 1.0))
+            .tracking(cleanDigits.isEmpty ? 0.5 : 2)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-    }
-
-    private var chipDecoration: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: "#FFD700").opacity(0.9), Color(hex: "#B8860B").opacity(0.9)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 32, height: 24)
-            // 芯片触点线条
-            VStack(spacing: 3) {
-                ForEach(0..<3) { _ in
-                    Rectangle()
-                        .fill(Color(hex: "#B8860B").opacity(0.6))
-                        .frame(width: 20, height: 0.8)
-                }
-            }
-        }
     }
 
     private var countdownRing: some View {
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.2), lineWidth: 1.5)
+                .stroke(Color.white.opacity(0.22), lineWidth: 1.5)
                 .frame(width: 16, height: 16)
             Circle()
-                .trim(from: 0, to: CGFloat(remainingShowSeconds / 5.0))
-                .stroke(Color.blue, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .trim(from: 0, to: numberCountdownProgress)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .frame(width: 16, height: 16)
                 .rotationEffect(.degrees(-90))
         }
@@ -324,7 +672,7 @@ struct CreditCardView: View {
                 }
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(color.opacity(0.2)))
+                .background(Capsule().fill(Color.black.opacity(0.32)))
             }
         }
     }
@@ -343,60 +691,49 @@ struct CreditCardView: View {
                 }
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(color.opacity(0.2)))
+                .background(Capsule().fill(Color.black.opacity(0.32)))
             }
         }
     }
 
     // MARK: - Helpers
+    private var cleanDigits: String {
+        WalletCardRules.normalizedDigits(card.cardNumber)
+    }
+
+    private var displayValidText: String {
+        let normalized = DataMigrationManager.convertValidToMMYY(card.valid)
+        if !normalized.isEmpty { return normalized }
+        let raw = (card.valid ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "--/--" : raw
+    }
+
+    private var displayCurrencyCode: String {
+        let code = WalletCardRules.currency(card)
+        return code.isEmpty ? String(localized: "未设置") : code
+    }
 
     private func formattedCardNumber() -> String {
-        let clean = card.cardNumber.replacingOccurrences(of: " ", with: "")
+        if cleanDigits.isEmpty {
+            return card.isInitialScan ? String(localized: "待补全卡号") : "•••• •••• •••• ••••"
+        }
         if !isShowingNumber {
-            // 大字体下优先保留识别卡片所需的末四位，不让掩码挤掉尾号。
-            if dynamicTypeSize.isAccessibilitySize && clean.count >= 4 {
-                return "•••• \(clean.suffix(4))"
+            if dynamicTypeSize.isAccessibilitySize && cleanDigits.count >= 4 {
+                return "•••• \(cleanDigits.suffix(4))"
             }
-            if clean.count >= 16 {
-                let last4 = String(clean.suffix(4))
-                return "•••• •••• •••• \(last4)"
-            } else if clean.count >= 4 {
-                let last4 = String(clean.suffix(4))
-                return String(repeating: "• ", count: clean.count - 4) + last4
+            if cleanDigits.count >= 16 {
+                return "•••• •••• •••• \(cleanDigits.suffix(4))"
+            } else if cleanDigits.count >= 4 {
+                return "•••• \(cleanDigits.suffix(4))"
             }
-            return String(repeating: "•", count: max(clean.count, 16))
+            return cleanDigits
         }
         var result = ""
-        for (index, char) in clean.enumerated() {
+        for (index, char) in cleanDigits.enumerated() {
             if index > 0 && index % 4 == 0 { result += " " }
             result.append(char)
         }
         return result
-    }
-
-    private func formatLimit(_ limit: Double) -> String {
-        let currency = (card.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let symbol: String
-        if !currency.isEmpty {
-            switch currency {
-            case "CNY", "CNH": symbol = "¥"
-            case "USD": symbol = "$"
-            case "HKD": symbol = "HK$"
-            case "EUR": symbol = "€"
-            case "JPY": symbol = "JP¥"
-            case "GBP": symbol = "£"
-            default: symbol = currency + " "
-            }
-        } else {
-            symbol = ""
-        }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        let fallback = (limit.isFinite && limit >= Double(Int64.min) && limit < Double(Int64.max))
-            ? "\(Int64(limit))"
-            : String(format: "%.0f", limit)
-        let amountString = formatter.string(from: NSNumber(value: limit)) ?? fallback
-        return "\(symbol)\(amountString)"
     }
 
     private func toggleCVVVisibility() {
@@ -415,19 +752,38 @@ struct CreditCardView: View {
     }
 
     private func toggleNumberVisibility() {
-        countdownTimer?.invalidate()
+        numberHideTask?.cancel()
+        numberHideTask = nil
         isShowingNumber.toggle()
         if isShowingNumber {
-            remainingShowSeconds = 5.0
-            countdownTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-                Task { @MainActor in
-                    remainingShowSeconds -= 0.1
-                    if remainingShowSeconds <= 0 {
-                        countdownTimer?.invalidate()
-                        withAnimation { isShowingNumber = false }
-                    }
-                }
+            numberCountdownProgress = 1.0
+            withAnimation(.linear(duration: 5.0)) {
+                numberCountdownProgress = 0.0
             }
+            numberHideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                withAnimation { isShowingNumber = false }
+            }
+        }
+    }
+}
+
+private struct OptionalCardTapModifier: ViewModifier {
+    let onTap: (() -> Void)?
+    @Binding var isPressed: Bool
+
+    func body(content: Content) -> some View {
+        if let onTap {
+            content
+                .onTapGesture(perform: onTap)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in isPressed = true }
+                        .onEnded { _ in isPressed = false }
+                )
+        } else {
+            content
         }
     }
 }
@@ -440,29 +796,42 @@ struct CreditCardMiniView: View {
         CardBrand.detect(from: card.cardNumber, level: card.level)
     }
 
+    private var cleanDigits: String {
+        WalletCardRules.normalizedDigits(card.cardNumber)
+    }
+
     var body: some View {
         HStack(spacing: 14) {
-            // 仅显示卡组织品牌 logo，去除了外部渐变卡片框容器
-            WalletBankLogo(bank: card.bank, country: card.country, width: 38, height: 32).accessibilityHidden(true)
+            WalletBankLogo(bank: card.bank, country: card.country, width: 38, height: 32)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(card.bank)
+                    Text(card.displayBankTitle)
                         .font(.system(.subheadline, weight: .semibold))
                         .foregroundColor(.primary)
+                        .lineLimit(1)
                     if let alias = card.alias, !alias.isEmpty {
                         Text(alias)
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                    if card.isInitialScan {
+                        Text("初始扫描")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
                     }
                 }
                 HStack(spacing: 8) {
-                    // 末四位
-                    Text("•••• \(String(card.cardNumber.filter { $0.isNumber }.suffix(4)))")
+                    Text(cleanDigits.isEmpty ? String(localized: "待补全卡号") : "•••• \(String(cleanDigits.suffix(4)))")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(.secondary)
                     if let limit = card.limit, limit > 0, card.cardCategory != "debit" {
-                        Text(formatLimit(limit))
+                        Text(WalletCardRules.formatAmount(limit, currency: card.type))
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .foregroundColor(.secondary)
                     }
@@ -472,7 +841,6 @@ struct CreditCardMiniView: View {
 
             CardBrandIcon(brand: brand, size: 20)
 
-            // 年费预警指示
             if let result = DateCalculator.annualFeeDetection(for: card) {
                 Image(systemName: result.kind == .overdue ? "xmark.circle.fill" : "exclamationmark.circle.fill")
                     .foregroundColor(result.kind == .overdue ? .red : .orange)
@@ -490,30 +858,5 @@ struct CreditCardMiniView: View {
                 .foregroundColor(.secondary.opacity(0.6))
         }
         .padding(.vertical, 6)
-    }
-
-    private func formatLimit(_ limit: Double) -> String {
-        let symbol = currencySymbol(for: card.type ?? "")
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        let fallback = (limit.isFinite && limit >= Double(Int64.min) && limit < Double(Int64.max))
-            ? "\(Int64(limit))"
-            : String(format: "%.0f", limit)
-        let amountString = formatter.string(from: NSNumber(value: limit)) ?? fallback
-        return "\(symbol)\(amountString)"
-    }
-
-    private func currencySymbol(for currency: String) -> String {
-        let normalizedCurrency = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !normalizedCurrency.isEmpty else { return "" }
-        switch normalizedCurrency {
-        case "CNY", "CNH": return "¥"
-        case "USD": return "$"
-        case "HKD": return "HK$"
-        case "EUR": return "€"
-        case "JPY": return "JP¥"
-        case "GBP": return "£"
-        default: return normalizedCurrency + " "
-        }
     }
 }

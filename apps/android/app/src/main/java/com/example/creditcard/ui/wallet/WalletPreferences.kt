@@ -10,6 +10,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 
+/** 移动端本地卡片展示模式偏好（纯本机展示状态，绝不改动 SharedCard 或 lastModifyTime）。 */
+internal enum class WalletDisplayMode(val storedValue: String) {
+    STACK("stack"),       // Apple Wallet 堆叠卡包（移动端默认卡面展示）
+    EXPANDED("expanded"), // 平铺完整卡面
+    LIST("list");         // 紧凑列表
+
+    companion object {
+        fun from(value: String?, legacyIsList: Boolean): WalletDisplayMode {
+            return entries.firstOrNull { it.storedValue == value }
+                ?: if (legacyIsList) LIST else STACK
+        }
+    }
+}
+
 /** 三项独立卡片提醒开关（仅本地偏好，不写入 SyncV4 云端数据）。 */
 internal data class ReminderPreferences(
     val bill: Boolean = false,
@@ -21,6 +35,7 @@ internal data class ReminderPreferences(
 
 /** Presentation preferences only: never changes card timestamps or the shared SyncV4 schema. */
 internal data class WalletPreferenceState(
+    val displayMode: WalletDisplayMode = WalletDisplayMode.STACK,
     val isList: Boolean = false,
     val favoritesOnly: Boolean = false,
     val showCardChip: Boolean = true,
@@ -43,8 +58,14 @@ internal class WalletPreferences(private val preferences: SharedPreferences) {
 
     private fun read(): WalletPreferenceState {
         val reminders = readReminderPreferences(preferences)
+        val legacyIsList = preferences.getBoolean(LIST_KEY, false)
+        val mode = WalletDisplayMode.from(
+            value = if (preferences.contains(DISPLAY_MODE_KEY)) preferences.getString(DISPLAY_MODE_KEY, null) else null,
+            legacyIsList = legacyIsList
+        )
         return WalletPreferenceState(
-            isList = preferences.getBoolean(LIST_KEY, false),
+            displayMode = mode,
+            isList = mode == WalletDisplayMode.LIST,
             favoritesOnly = preferences.getBoolean(ONLY_FAVORITES_KEY, false),
             showCardChip = preferences.getBoolean(SHOW_CARD_CHIP_KEY, true),
             startupReminderPopupEnabled = preferences.getBoolean(STARTUP_REMINDER_POPUP_KEY, false),
@@ -56,6 +77,7 @@ internal class WalletPreferences(private val preferences: SharedPreferences) {
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null ||
+            key == DISPLAY_MODE_KEY ||
             key == LIST_KEY ||
             key == ONLY_FAVORITES_KEY ||
             key == SHOW_CARD_CHIP_KEY ||
@@ -80,9 +102,21 @@ internal class WalletPreferences(private val preferences: SharedPreferences) {
         state = read()
     }
 
-    fun setListMode(isList: Boolean) {
-        preferences.edit().putBoolean(LIST_KEY, isList).apply()
+    fun setDisplayMode(mode: WalletDisplayMode) {
+        preferences.edit()
+            .putString(DISPLAY_MODE_KEY, mode.storedValue)
+            .putBoolean(LIST_KEY, mode == WalletDisplayMode.LIST)
+            .apply()
         state = read()
+    }
+
+    fun setListMode(isList: Boolean) {
+        val nextMode = if (isList) {
+            WalletDisplayMode.LIST
+        } else {
+            if (state.displayMode == WalletDisplayMode.EXPANDED) WalletDisplayMode.EXPANDED else WalletDisplayMode.STACK
+        }
+        setDisplayMode(nextMode)
     }
 
     fun setShowCardChip(show: Boolean) {
@@ -123,6 +157,7 @@ internal class WalletPreferences(private val preferences: SharedPreferences) {
         const val ONLY_FAVORITES_KEY = "wallet_favorites_only"
         const val FILE = "card_list_preferences"
         const val LIST_KEY = "card_is_compact_view"
+        const val DISPLAY_MODE_KEY = "wallet_display_mode_v2"
         const val SHOW_CARD_CHIP_KEY = "wallet_show_card_chip"
         const val STARTUP_REMINDER_POPUP_KEY = "wallet_startup_reminder_popup_v1"
         const val REMINDER_BILL_KEY = "wallet_reminder_bill_v1"

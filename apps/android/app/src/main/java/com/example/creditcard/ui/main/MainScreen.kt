@@ -100,6 +100,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -139,6 +140,7 @@ import com.example.creditcard.utils.NfcScannerManager
 import com.example.creditcard.utils.ThemeManager
 import com.example.creditcard.utils.WebDAVClient
 import com.example.creditcard.utils.VibrationUtils
+import com.example.creditcard.utils.WalletFormatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -172,16 +174,25 @@ private enum class CardListGroupOption(val storedValue: String, val labelRes: In
     }
 }
 
-private enum class CardListSortOption(val storedValue: String, val labelRes: Int) {
-    LIMIT_DESC("limit_desc", R.string.sort_limit_desc),
-    LIMIT_ASC("limit_asc", R.string.sort_limit_asc),
-    INTEREST_DESC("interest_desc", R.string.sort_interest_desc),
-    INTEREST_ASC("interest_asc", R.string.sort_interest_asc),
-    MODIFIED_DESC("modified_desc", R.string.sort_modified),
-    BANK_ASC("bank_asc", R.string.sort_bank);
+private enum class CardListSortOption(val sortKey: String, val storedValue: String, val labelRes: Int) {
+    MANUAL("manual", "manual", R.string.sort_manual),
+    ADDED_DESC("addedTime", "addedTime", R.string.sort_added_desc),
+    ADDED_ASC("added-asc", "added-asc", R.string.sort_added_asc),
+    COUNTRY_ASC("country-asc", "country-asc", R.string.sort_country_asc),
+    FEE_DESC("fee-desc", "fee-desc", R.string.sort_fee_desc),
+    FEE_ASC("fee-asc", "fee-asc", R.string.sort_fee_asc),
+    EXPIRY_ASC("expiry-asc", "expiry-asc", R.string.sort_expiry_asc),
+    EXPIRY_DESC("expiry-desc", "expiry-desc", R.string.sort_expiry_desc),
+    LIMIT_DESC("limit-desc", "limit_desc", R.string.sort_limit_desc),
+    LIMIT_ASC("limit-asc", "limit_asc", R.string.sort_limit_asc),
+    INTEREST_DESC("interest-desc", "interest_desc", R.string.sort_interest_desc),
+    INTEREST_ASC("interest-asc", "interest_asc", R.string.sort_interest_asc),
+    MODIFIED_DESC("modifyTime", "modified_desc", R.string.sort_modified),
+    BANK_ASC("bank-asc", "bank_asc", R.string.sort_bank);
 
     companion object {
-        fun from(value: String?): CardListSortOption = entries.firstOrNull { it.storedValue == value } ?: MODIFIED_DESC
+        fun from(value: String?): CardListSortOption =
+            entries.firstOrNull { it.storedValue == value || it.sortKey == value } ?: MANUAL
     }
 }
 
@@ -294,16 +305,21 @@ fun MainScreen(
         mutableStateOf(CardListSortOption.from(cardListPrefs.getString(CARD_LIST_SORT_KEY, null)))
     }
     val walletPreferences = rememberWalletPreferences()
+    val displayMode = walletPreferences.state.displayMode
     val isCompactView = walletPreferences.state.isList
     val favoriteCardIDs = remember(cards) { cards.filter { it.isFavorite }.map { it.id }.toSet() }
     val favoritesOnly = walletPreferences.state.favoritesOnly
+    var initialScanOnly by rememberSaveable { mutableStateOf(false) }
     val showCardChip = walletPreferences.state.showCardChip
     val reminderPrefs = walletPreferences.state.reminders
     var hasCheckedStartupReminder by rememberSaveable { mutableStateOf(false) }
     var showStartupReminderDialog by remember { mutableStateOf(false) }
     var dontShowStartupReminderAgain by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
+    var reorderMode by remember { mutableStateOf(false) }
     var selectedCardIDs by remember { mutableStateOf(setOf<String>()) }
+    var activeStackCardId by rememberSaveable { mutableStateOf<String?>(null) }
+    var flippedCardIds by remember { mutableStateOf(setOf<String>()) }
     var showBatchEditor by remember { mutableStateOf(false) }
     var showBatchDeleteConfirmation by remember { mutableStateOf(false) }
 
@@ -386,8 +402,12 @@ fun MainScreen(
         }
     }
     val favoriteCount = remember(categoryCards, favoriteCardIDs) { categoryCards.count { it.id in favoriteCardIDs } }
-    val filteredCards = remember(categoryCards, favoriteCardIDs, favoritesOnly) {
-        if (favoritesOnly) categoryCards.filter { it.id in favoriteCardIDs } else categoryCards
+    val initialScanCount = remember(categoryCards) { categoryCards.count { it.isInitialScan } }
+    val filteredCards = remember(categoryCards, favoriteCardIDs, favoritesOnly, initialScanOnly) {
+        categoryCards.filter { card ->
+            (!favoritesOnly || card.id in favoriteCardIDs) &&
+                (!initialScanOnly || card.isInitialScan)
+        }
     }
     val allVisibleCardsSelected = filteredCards.isNotEmpty() && filteredCards.all { it.id in selectedCardIDs }
 
@@ -395,13 +415,33 @@ fun MainScreen(
     val unsetLevelText = stringResource(R.string.wallet_group_unset_level)
     val unsetCountryText = stringResource(R.string.wallet_group_unset_country)
 
-    val groupedCards = remember(filteredCards, groupOption, sortOption, calendarDay, unsetBankText, unsetLevelText, unsetCountryText) {
-        val key = if (sortOption == CardListSortOption.MODIFIED_DESC) "modifyTime" else sortOption.storedValue.replace('_', '-')
-        val sortedCards = WalletCardRules.sorted(filteredCards, key, calendarDay)
+    val sortedFilteredCards = remember(filteredCards, sortOption, calendarDay) {
+        WalletCardRules.sorted(filteredCards, sortOption.sortKey, calendarDay)
+    }
+
+    fun moveCardInManualOrder(cardId: String, delta: Int) {
+        val visibleIdx = sortedFilteredCards.indexOfFirst { it.id == cardId }
+        val targetNeighbor = sortedFilteredCards.getOrNull(visibleIdx + delta) ?: return
+        val fullOrdered = WalletCardRules.sorted(cards, "manual", calendarDay).toMutableList()
+        val fromIdx = fullOrdered.indexOfFirst { it.id == cardId }
+        val toIdx = fullOrdered.indexOfFirst { it.id == targetNeighbor.id }
+        if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return
+        val moved = fullOrdered.removeAt(fromIdx)
+        fullOrdered.add(toIdx, moved)
+        val now = System.currentTimeMillis()
+        val changed = fullOrdered.mapIndexedNotNull { index, item ->
+            if (item.sortOrder == index) null else item.copy(sortOrder = index, lastModifyTime = now)
+        }
+        if (changed.isNotEmpty()) {
+            SyncCoordinator.commitCardChangesAsync(context, changed)
+        }
+    }
+
+    val groupedCards = remember(sortedFilteredCards, groupOption, unsetBankText, unsetLevelText, unsetCountryText) {
         if (groupOption == CardListGroupOption.NONE) {
-            listOf("" to sortedCards)
+            listOf("" to sortedFilteredCards)
         } else {
-            val grouped = sortedCards.groupBy { card ->
+            val grouped = sortedFilteredCards.groupBy { card ->
                 when (groupOption) {
                     CardListGroupOption.BANK -> normalizeBankNameForMatch(card.bank).ifBlank { unsetBankText }
                     CardListGroupOption.BRAND -> getCardBrand(card.cardNumber, card.level)
@@ -509,12 +549,31 @@ fun MainScreen(
 
     if (showCardManagement) {
         CardManagementSheet(
+            displayMode = displayMode,
             groupOption = groupOption,
             sortOption = sortOption,
             selectionMode = selectionMode,
+            reorderMode = reorderMode,
+            onDisplayModeChange = walletPreferences::setDisplayMode,
             onGroupOptionChange = { groupOption = it },
-            onSortOptionChange = { sortOption = it },
+            onSortOptionChange = {
+                sortOption = it
+                if (it != CardListSortOption.MANUAL) reorderMode = false
+            },
+            onToggleReorderMode = {
+                if (reorderMode) {
+                    reorderMode = false
+                } else {
+                    sortOption = CardListSortOption.MANUAL
+                    groupOption = CardListGroupOption.NONE
+                    selectionMode = false
+                    selectedCardIDs = emptySet()
+                    reorderMode = true
+                }
+                showCardManagement = false
+            },
             onToggleSelectionMode = {
+                reorderMode = false
                 selectionMode = !selectionMode
                 if (!selectionMode) selectedCardIDs = emptySet()
                 showCardManagement = false
@@ -613,7 +672,7 @@ fun MainScreen(
             }
         },
         floatingActionButton = {
-            if (selectedTab == 0 && !selectionMode && cards.isNotEmpty()) {
+            if (selectedTab == 0 && !selectionMode && !reorderMode && cards.isNotEmpty()) {
                 WalletAddFab(onClick = { showAddCardSheet = true })
             }
         },
@@ -655,6 +714,9 @@ fun MainScreen(
                                 favoritesOnly = favoritesOnly,
                                 favoriteCount = favoriteCount,
                                 onFavoritesChange = walletPreferences::setFavoritesOnly,
+                                initialScanOnly = initialScanOnly,
+                                initialScanCount = initialScanCount,
+                                onInitialScanChange = { initialScanOnly = it },
                                 isSyncing = syncStatus.isSyncing,
                                 syncType = syncStatus.type,
                                 syncReady = syncConfigured,
@@ -689,6 +751,44 @@ fun MainScreen(
                             }
                         }
 
+                        item(key = "manual_reorder_bar") {
+                            AnimatedVisibility(visible = reorderMode) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .testTag("wallet_reorder_bar"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.wallet_reorder_bar_title),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                reorderMode = false
+                                                Toast.makeText(context, resources.getString(R.string.wallet_reorder_saved_toast), Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Text(stringResource(R.string.wallet_reorder_exit), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // 空状态与展示
                         if (filteredCards.isEmpty()) {
                             item(key = "empty_state", contentType = "empty") {
@@ -697,7 +797,12 @@ fun MainScreen(
                                     favoritesOnly = favoritesOnly,
                                     onAddClick = { showAddCardSheet = true },
                                     onSetupSync = { selectedTab = 2; settingsMode = SettingsMode.WEBDAV },
-                                    onReset = { searchQuery = ""; cardCategoryFilter = "all"; walletPreferences.setFavoritesOnly(false) },
+                                    onReset = {
+                                        searchQuery = ""
+                                        cardCategoryFilter = "all"
+                                        initialScanOnly = false
+                                        walletPreferences.setFavoritesOnly(false)
+                                    },
                                     modifier = if (cards.isEmpty()) Modifier.fillParentMaxHeight(0.76f) else Modifier.padding(top = 36.dp)
                                 )
                             }
@@ -727,15 +832,32 @@ fun MainScreen(
                                     }
                                 }
 
-                                itemsIndexed(groupCards, key = { _, card -> card.id }, contentType = { _, _ -> if (isCompactView) "list" else "card" }) { index, card ->
-                                    Box(
+                                val expandedStackCardId = activeStackCardId?.takeIf { id -> groupCards.any { it.id == id } }
+                                    ?: groupCards.lastOrNull()?.id
+
+                                itemsIndexed(
+                                    groupCards,
+                                    key = { _, card -> card.id },
+                                    contentType = { _, _ -> if (isCompactView) "list" else "card" }
+                                ) { index, card ->
+                                    val isCollapsedInStack = displayMode == WalletDisplayMode.STACK &&
+                                        !selectionMode &&
+                                        !reorderMode &&
+                                        card.id != expandedStackCardId
+                                    val isShowingBack = !isCollapsedInStack && card.id in flippedCardIds
+                                    val itemBottomSpacing = when {
+                                        index == groupCards.lastIndex -> 16.dp
+                                        isCompactView -> 0.dp
+                                        displayMode == WalletDisplayMode.EXPANDED -> 14.dp
+                                        selectionMode || reorderMode -> 10.dp
+                                        !isCollapsedInStack -> 12.dp
+                                        else -> 0.dp
+                                    }
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
-                                            .padding(
-                                                top = 0.dp,
-                                                bottom = if (index == groupCards.lastIndex) 16.dp else if (selectionMode && !isCompactView) 8.dp else 0.dp
-                                            )
+                                            .padding(top = 0.dp, bottom = itemBottomSpacing)
                                             .zIndex(index.toFloat())
                                     ) {
                                         if (isCompactView) {
@@ -752,15 +874,22 @@ fun MainScreen(
                                                 last = index == groupCards.lastIndex,
                                                 selectionMode = selectionMode,
                                                 selected = card.id in selectedCardIDs,
+                                                reorderMode = reorderMode,
+                                                canMoveUp = index > 0,
+                                                canMoveDown = index < groupCards.lastIndex,
+                                                onMoveUp = { moveCardInManualOrder(card.id, -1) },
+                                                onMoveDown = { moveCardInManualOrder(card.id, 1) },
                                                 onClick = {
-                                                    if (selectionMode) {
-                                                        selectedCardIDs = if (card.id in selectedCardIDs) {
-                                                            selectedCardIDs - card.id
-                                                        } else {
-                                                            selectedCardIDs + card.id
+                                                    when {
+                                                        selectionMode -> {
+                                                            selectedCardIDs = if (card.id in selectedCardIDs) {
+                                                                selectedCardIDs - card.id
+                                                            } else {
+                                                                selectedCardIDs + card.id
+                                                            }
                                                         }
-                                                    } else {
-                                                        onItemClick(CardDetail(card.id))
+                                                        reorderMode -> Unit
+                                                        else -> onItemClick(CardDetail(card.id))
                                                     }
                                                 }
                                             )
@@ -774,22 +903,48 @@ fun MainScreen(
                                                         listOf(card.copy(isFavorite = !card.isFavorite, lastModifyTime = System.currentTimeMillis()))
                                                     )
                                                 },
-                                                collapsed = index != groupCards.lastIndex && !selectionMode,
+                                                collapsed = isCollapsedInStack,
                                                 showChip = showCardChip,
+                                                showBackFace = isShowingBack,
                                                 selectionMode = selectionMode,
                                                 selected = card.id in selectedCardIDs,
+                                                reorderMode = reorderMode,
+                                                canMoveUp = index > 0,
+                                                canMoveDown = index < groupCards.lastIndex,
+                                                onMoveUp = { moveCardInManualOrder(card.id, -1) },
+                                                onMoveDown = { moveCardInManualOrder(card.id, 1) },
                                                 onClick = {
-                                                    if (selectionMode) {
-                                                        selectedCardIDs = if (card.id in selectedCardIDs) {
-                                                            selectedCardIDs - card.id
-                                                        } else {
-                                                            selectedCardIDs + card.id
+                                                    when {
+                                                        selectionMode -> {
+                                                            selectedCardIDs = if (card.id in selectedCardIDs) {
+                                                                selectedCardIDs - card.id
+                                                            } else {
+                                                                selectedCardIDs + card.id
+                                                            }
                                                         }
-                                                    } else {
-                                                        onItemClick(CardDetail(card.id))
+                                                        reorderMode -> Unit
+                                                        isCollapsedInStack -> {
+                                                            activeStackCardId = card.id
+                                                        }
+                                                        else -> onItemClick(CardDetail(card.id))
                                                     }
                                                 }
                                             )
+                                            if (!isCollapsedInStack && !selectionMode && !reorderMode) {
+                                                WalletExpandedCardActionBar(
+                                                    showingBack = isShowingBack,
+                                                    isInitialScan = card.isInitialScan,
+                                                    onToggleFlip = {
+                                                        flippedCardIds = if (card.id in flippedCardIds) {
+                                                            flippedCardIds - card.id
+                                                        } else {
+                                                            flippedCardIds + card.id
+                                                        }
+                                                    },
+                                                    onOpenDetails = { onItemClick(CardDetail(card.id)) },
+                                                    onEditCard = { onItemClick(CardForm(card.id)) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -876,25 +1031,31 @@ fun MainScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CardManagementSheet(
+    displayMode: WalletDisplayMode,
     groupOption: CardListGroupOption,
     sortOption: CardListSortOption,
     selectionMode: Boolean,
+    reorderMode: Boolean,
+    onDisplayModeChange: (WalletDisplayMode) -> Unit,
     onGroupOptionChange: (CardListGroupOption) -> Unit,
     onSortOptionChange: (CardListSortOption) -> Unit,
+    onToggleReorderMode: () -> Unit,
     onToggleSelectionMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
@@ -905,6 +1066,43 @@ private fun CardManagementSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.wallet_display_style_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        WalletDisplayMode.STACK to R.string.wallet_display_stack,
+                        WalletDisplayMode.EXPANDED to R.string.wallet_display_expanded,
+                        WalletDisplayMode.LIST to R.string.wallet_display_list
+                    ).forEach { (mode, labelRes) ->
+                        val active = displayMode == mode
+                        Surface(
+                            onClick = { onDisplayModeChange(mode) },
+                            modifier = Modifier.weight(1f).testTag("sheet_display_${mode.storedValue}"),
+                            shape = CircleShape,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -941,14 +1139,16 @@ private fun CardManagementSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CardListSortOption.entries.forEach { option ->
                         val active = sortOption == option
                         Surface(
                             onClick = { onSortOptionChange(option) },
+                            modifier = Modifier.testTag("sheet_sort_${option.sortKey}"),
                             shape = CircleShape,
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
                         ) {
@@ -957,31 +1157,58 @@ private fun CardManagementSheet(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
                 }
             }
 
-            OutlinedButton(
-                onClick = onToggleSelectionMode,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = if (selectionMode) Icons.Filled.Close else Icons.Filled.Checklist,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(
-                        if (selectionMode) R.string.wallet_manage_batch_exit else R.string.wallet_manage_batch_enter
-                    ),
-                    fontWeight = FontWeight.SemiBold
-                )
+                OutlinedButton(
+                    onClick = onToggleReorderMode,
+                    modifier = Modifier.weight(1f).height(46.dp).testTag("sheet_toggle_reorder"),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(
+                        imageVector = if (reorderMode) Icons.Filled.Check else Icons.Filled.SwapVert,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(if (reorderMode) R.string.wallet_reorder_exit else R.string.wallet_reorder_enter),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onToggleSelectionMode,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(
+                        imageVector = if (selectionMode) Icons.Filled.Close else Icons.Filled.Checklist,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(
+                            if (selectionMode) R.string.wallet_manage_batch_exit else R.string.wallet_manage_batch_enter
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -2160,6 +2387,7 @@ private fun ToolMenuCustomizeDialog(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     ) {
@@ -3212,7 +3440,7 @@ fun NfcVerifyHero(
     }
 }
 
-private fun cleanCardNumber(value: String): String = value.filter { it.isDigit() }
+private fun cleanCardNumber(value: String): String = WalletCardRules.normalizeCardDigits(value)
 
 // =============================================================================
 // 📊 Tab 1 子组件: 共享额度去重新算法、手绘Donut环形图、年费扣缴雷达与折叠看板
@@ -3957,6 +4185,8 @@ fun SettingsMainPanel(
         item {
             SettingsGroupCard(title = stringResource(R.string.appearance)) {
                 WalletThemePicker()
+                SettingsRowDivider()
+                WalletDisplayStylePicker()
                 SettingsRowDivider()
                 WalletLanguagePicker()
                 SettingsRowDivider()
@@ -5265,10 +5495,7 @@ fun formatMaskedCardNumber(rawNum: String): String {
 /**
  * 完整卡号分段格式化（每4位加两个空格，用于表单或详情显示）
  */
-fun formatSpacingCardNumber(rawNum: String): String {
-    val clean = rawNum.replace(" ", "")
-    return clean.chunked(4).joinToString("  ")
-}
+fun formatSpacingCardNumber(rawNum: String): String = WalletFormatters.formatSpacingCardNumber(rawNum)
 
 private fun formatWalletCurrencyAmount(currency: String, value: Double): String {
     val currencyCode = currency.trim().uppercase(java.util.Locale.ROOT)

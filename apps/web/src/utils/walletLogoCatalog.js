@@ -54,3 +54,12 @@ export function createLogoMatcher(catalog) {
   }
 }
 export const matchIssuer = createLogoMatcher(entries)
+
+export function buildBankSelectOption(name, { country = '', dark = false, baseUrl = import.meta.env.BASE_URL } = {}) {
+  const issuer = matchIssuer(name, country)
+  return {
+    value: name,
+    label: name,
+    logoSrc: issuer ? `${baseUrl}wallet-brands/${issuer.resource}${dark ? '_card' : ''}.webp` : ''
+  }
+}

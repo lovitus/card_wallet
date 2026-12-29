@@ -5,7 +5,8 @@ import { futureCardFields } from './cardFutureFields'
  */
 
 import { DEFAULT_CARD_DATA } from '@/config/defaultCardData'
-import { CARD_TIMESTAMP_FIELDS, nowCardTimestamp, toCardTimestamp } from '@/utils/cardTimestamp'
+import { CARD_TIMESTAMP_FIELDS, normalizeCreatedAt, nowCardTimestamp, toCardTimestamp } from '@/utils/cardTimestamp'
+import { normalizeCardImages } from '@/utils/cardImageDisplay'
 
 /**
  * 转换有效期格式：YYYY-MM-DD 或 YYYY-MM 转为 MM/YY
@@ -100,33 +101,10 @@ function normalizeCardCategory(value) {
   return value === 'debit' ? 'debit' : 'credit'
 }
 
-function normalizeCardImages(value) {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((item, index) => {
-      if (typeof item === 'string') {
-        const separatorIndex = item.indexOf(';')
-        return {
-          id: crypto.randomUUID(),
-          mimeType: item.startsWith('data:') && separatorIndex > 5 ? item.slice(5, separatorIndex) : 'image/jpeg',
-          data: item,
-          createdAt: nowCardTimestamp(),
-          source: 'legacy',
-          name: `card_image_${index + 1}.jpg`
-        }
-      }
-      if (!item || typeof item !== 'object') return null
-      return {
-        ...futureCardFields(item, new Set(['id', 'mimeType', 'data', 'createdAt', 'source', 'name'])),
-        id: item.id || crypto.randomUUID(),
-        mimeType: item.mimeType || 'image/jpeg',
-        data: item.data || '',
-        createdAt: Number(item.createdAt) || nowCardTimestamp(),
-        source: item.source || 'web_upload',
-        name: item.name || ''
-      }
-    })
-    .filter(item => item?.data)
+function normalizeSortOrder(value) {
+  if (value === undefined || value === null || value === '') return null
+  const num = Number(value)
+  return Number.isFinite(num) ? Math.trunc(num) : null
 }
 
 /**
@@ -144,8 +122,9 @@ export function migrateCardData(oldCard, trackChanges = false) {
   // 追踪字段变化
   const changes = trackChanges ? [] : null
   
-  // 从默认数据开始，确保所有字段都存在
-  const migratedCard = { ...futureCardFields(oldCard, new Set(Object.keys(DEFAULT_CARD_DATA))), ...DEFAULT_CARD_DATA }
+  // 从默认数据开始，确保所有字段都存在（可选扩展字段按“默认值省略”规则仅在非默认值时写入）
+  const knownFields = new Set([...Object.keys(DEFAULT_CARD_DATA), 'createdAt', 'sortOrder', 'isInitialScan', 'isFavorite'])
+  const migratedCard = { ...futureCardFields(oldCard, knownFields), ...DEFAULT_CARD_DATA }
   
   // 1. 处理ID字段
   const stableId = firstStringValue(oldCard, ['id', 'cardId', '_id', 'uuid'])
@@ -293,6 +272,12 @@ export function migrateCardData(oldCard, trackChanges = false) {
     }
   }
   
+  const createdAt = normalizeCreatedAt(oldCard.createdAt)
+  if (createdAt !== null) migratedCard.createdAt = createdAt
+  const sortOrder = normalizeSortOrder(oldCard.sortOrder)
+  if (sortOrder !== null) migratedCard.sortOrder = sortOrder
+  if (ensureBoolean(oldCard.isInitialScan, false)) migratedCard.isInitialScan = true
+  if (oldCard.isFavorite === true) migratedCard.isFavorite = true
   migratedCard.cardImages = normalizeCardImages(oldCard.cardImages)
 
   // 8. 移除老数据中可能存在的废弃字段
@@ -411,6 +396,7 @@ export function needsMigration(card) {
 
   if (!card.lastModifyTime) return true
   if (CARD_TIMESTAMP_FIELDS.some(field => card[field] && typeof card[field] !== 'number')) return true
+  if (card.createdAt && typeof card.createdAt !== 'number') return true
   
   return false
 }

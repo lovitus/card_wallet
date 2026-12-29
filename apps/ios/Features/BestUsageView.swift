@@ -177,24 +177,7 @@ private struct BestUsageCardTile: View {
     }
 
     private var brandGradient: [Color] {
-        switch brand {
-        case .visa:
-            return [Color(hex: "#1A1F71"), Color(hex: "#2B3DA0"), Color(hex: "#0D1156")]
-        case .mastercard:
-            return [Color(hex: "#1A1A2E"), Color(hex: "#16213E"), Color(hex: "#0F3460")]
-        case .amex:
-            return [Color(hex: "#00416A"), Color(hex: "#007BC1"), Color(hex: "#003554")]
-        case .unionpay:
-            return [Color(hex: "#8B0000"), Color(hex: "#CC0000"), Color(hex: "#5C0000")]
-        case .discover:
-            return [Color(hex: "#8B3A00"), Color(hex: "#CC5500"), Color(hex: "#5C2400")]
-        case .dinersClub:
-            return [Color(hex: "#1A1A1A"), Color(hex: "#2D2D2D"), Color(hex: "#0D0D0D")]
-        case .jcb:
-            return [Color(hex: "#002266"), Color(hex: "#003399"), Color(hex: "#001A4D")]
-        case .unknown:
-            return [Color(hex: "#1C1C3A"), Color(hex: "#2A2A4A"), Color(hex: "#0E0E25")]
-        }
+        CreditCardPalette.cardGradient(for: brand)
     }
 
     private var badgeColor: Color {
@@ -268,7 +251,7 @@ private struct BestUsageCardTile: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     CardBrandIcon(brand: brand, size: 24, isForCardFace: true)
                     Spacer()
-                    EMVChip()
+                    CreditCardChipView(width: 24, height: 18)
                 }
             }
             .padding(12)
@@ -359,28 +342,5 @@ private struct BestUsageCardTile: View {
             result.append(char)
         }
         return result
-    }
-}
-
-private struct EMVChip: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: "#FFD700").opacity(0.9), Color(hex: "#B8860B").opacity(0.9)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 24, height: 18)
-            VStack(spacing: 2) {
-                ForEach(0..<3) { _ in
-                    Rectangle()
-                        .fill(Color(hex: "#B8860B").opacity(0.6))
-                        .frame(width: 14, height: 0.6)
-                }
-            }
-        }
     }
 }

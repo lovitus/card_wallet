@@ -72,10 +72,36 @@ class PlatformContractTest {
         assertEquals(20, CardImageCodec.MAX_COUNT)
         assertEquals(10485760, CardImageCodec.MAX_INPUT_BYTES)
         assertEquals(2097152, CardImageCodec.MAX_STORED_BYTES)
+        val scanLimits = spec.getValue("scanLimits").jsonObject
+        assertEquals(scanLimits.getValue("edge").jsonPrimitive.int, CardImageCodec.SCAN_MAX_EDGE)
+        assertEquals((scanLimits.getValue("quality").jsonPrimitive.double * 100).toInt(), CardImageCodec.SCAN_JPEG_QUALITY)
+        assertEquals(scanLimits.getValue("storedBytes").jsonPrimitive.int, CardImageCodec.SCAN_MAX_STORED_BYTES)
+        assertEquals(scanLimits.getValue("aspectRatio").jsonPrimitive.float, CardImageCodec.CARD_ASPECT_RATIO, 0.001f)
+        assertEquals(listOf("front", "back"), spec.getValue("sides").jsonArray.map { it.jsonPrimitive.content })
         spec.getValue("appendCases").jsonArray.forEach { value ->
             val c=value.jsonObject
             assertEquals(c.getValue("expected").jsonPrimitive.boolean, CardImageCodec.canAppend(c.getValue("existing").jsonPrimitive.int,c.getValue("incoming").jsonPrimitive.int))
         }
+    }
+
+    @Test fun sessionRoundtripPreservesContractV11FieldsAndOmitsDefaults() {
+        val records = AppJson.json.decodeFromJsonElement<List<CardSyncRecord>>(cases("session-roundtrip"))
+        val merged = SyncMergeEngine.merge(records)
+        val roundTripped = AppJson.json.decodeFromString<List<CardSyncRecord>>(AppJson.json.encodeToString(merged))
+        val active = roundTripped.single { it.state == "active" }.card!!
+        assertEquals(0, active.sortOrder)
+        assertEquals(1767225500000L, active.createdAt)
+        assertTrue(active.isInitialScan)
+        assertEquals("front", active.cardImages.single().side)
+        assertTrue(active.extraFields.containsKey("futureSession"))
+        assertTrue(active.cardImages.single().extraFields.containsKey("futureAttachment"))
+
+        val defaultCard = SharedCard(id = "legacy-clean", bank = "招商银行", cardNumber = "4111111111111111")
+        val defaultEncoded = AppJson.json.encodeToJsonElement(defaultCard).jsonObject
+        org.junit.Assert.assertFalse(defaultEncoded.containsKey("sortOrder"))
+        org.junit.Assert.assertFalse(defaultEncoded.containsKey("createdAt"))
+        org.junit.Assert.assertFalse(defaultEncoded.containsKey("isInitialScan"))
+        org.junit.Assert.assertFalse(defaultEncoded.containsKey("isFavorite"))
     }
     @Test fun annualConfirmationUsesCommonCases() {
         cases("annual-fees").forEach { value ->

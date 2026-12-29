@@ -256,12 +256,32 @@ const issue = (severity, title, description, card = null) => ({
   cardName: card ? `${card.bank || '未知银行'} - ${card.alias || '未命名卡片'}` : ''
 })
 
+export const normalizeCardDigits = (value) => String(value || '').replace(/\D/g, '')
+
+export const findDuplicateCardsByNumber = (cards = [], cardNumber = '', excludeId = null) => {
+  const digits = normalizeCardDigits(cardNumber)
+  if (digits.length < 8) return []
+  return cards.filter(card => {
+    if (!card || (excludeId && card.id === excludeId)) return false
+    return normalizeCardDigits(card.cardNumber) === digits
+  })
+}
+
 export const analyzeCardDataIssues = (cards) => {
   const issues = []
   const numberGroups = new Map()
 
   cards.forEach(card => {
-    const cardNumber = String(card.cardNumber || '').replace(/\D/g, '')
+    const cardNumber = normalizeCardDigits(card.cardNumber)
+    if (card.isInitialScan === true) {
+      issues.push(issue('info', '初始扫描待补全', '这张卡片通过扫描快速保存，请适时核对并补全卡号、有效期和银行信息。', card))
+      if (cardNumber.length >= 8) {
+        const list = numberGroups.get(cardNumber) || []
+        list.push(card)
+        numberGroups.set(cardNumber, list)
+      }
+      return
+    }
     if (!cardNumber) {
       issues.push(issue('error', '卡号缺失', '这张卡没有录入卡号，无法用于验卡或重复检测。', card))
     } else {

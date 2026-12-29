@@ -48,15 +48,16 @@ export function creditLimitMetrics(cards = []) {
 
 export const formatCreditAmount = (value, currency) => `${currency || '未设置币种'} ${Number(value || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
 
-// 只合并当前页内连续、口径及显示值均相同的单元格，不能跨过独立卡或其他币种。
+// 只合并当前页内连续、口径及显示值均相同的单元格，不能跨过独立卡、空银行或其他币种。
 export function prepareTableRows(cards) {
   const rows = cards.map(card => ({ ...card }))
+  const hasBank = card => Boolean(normalizeBankNameForMatch(card.bank))
   const signatures = {
-    country: card => String(card.country || ''),
-    bank: card => JSON.stringify([card.country || '', card.bank || '']),
-    limit: (card, i) => card.cardCategory !== 'debit' && card.isSharedLimit !== false
+    country: (card, i) => String(card.country || '').trim() ? String(card.country || '') : `row:${i}`,
+    bank: (card, i) => hasBank(card) ? JSON.stringify([card.country || '', card.bank || '']) : `row:${i}`,
+    limit: (card, i) => card.cardCategory !== 'debit' && card.isSharedLimit !== false && hasBank(card)
       ? JSON.stringify([sharedLimitKey(card), card.limit]) : `row:${i}`,
-    lastTime: (card, i) => card.cardCategory !== 'debit' && card.isSharedLimit !== false
+    lastTime: (card, i) => card.cardCategory !== 'debit' && card.isSharedLimit !== false && hasBank(card)
       ? JSON.stringify([sharedLimitKey(card), card.lastTime]) : `row:${i}`
   }
   for (const [field, key] of Object.entries(signatures)) {

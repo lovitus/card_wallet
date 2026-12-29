@@ -110,6 +110,9 @@
               <el-button type="primary" size="small" @click="addCard">
                 <el-icon><Plus /></el-icon>{{ t('新增卡片', 'Add Card') }}
               </el-button>
+              <el-button type="success" size="small" @click="openScanDialog">
+                <el-icon><Camera /></el-icon>{{ t('扫描识卡', 'Scan') }}
+              </el-button>
               <el-button type="primary" size="small" @click="showStatistics">
                 <el-icon><TrendCharts /></el-icon>{{ t('统计分析', 'Stats') }}
               </el-button>
@@ -130,6 +133,9 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <!-- 移动端与小屏专属收纳操作项 (常态隐藏，小屏下自动显现) -->
+                  <el-dropdown-item command="scanCard">
+                    <el-icon><Camera /></el-icon>{{ t('扫描识卡', 'Scan Card') }}
+                  </el-dropdown-item>
                   <el-dropdown-item command="statistics" class="mobile-only-menu-item">
                     <el-icon><TrendCharts /></el-icon>{{ t('统计分析', 'Statistics') }}
                   </el-dropdown-item>
@@ -213,17 +219,33 @@
       </div>
 
       <div class="wallet-list-controls">
-        <div class="wallet-favorites-filter" :class="{ 'is-active': onlyFavorites }">
-          <el-checkbox v-model="onlyFavorites">只看收藏</el-checkbox>
-          <span class="wallet-favorite-count" aria-label="已收藏卡片数量">{{ favoriteIDs.size }}</span>
+        <div class="wallet-list-filter-chips">
+          <div class="wallet-favorites-filter" :class="{ 'is-active': onlyFavorites }">
+            <el-checkbox v-model="onlyFavorites">{{ t('只看收藏', 'Favorites Only') }}</el-checkbox>
+            <span class="wallet-favorite-count" aria-label="已收藏卡片数量">{{ favoriteIDs.size }}</span>
+          </div>
+          <div
+            v-if="initialScanIDs.size > 0 || onlyInitialScans"
+            class="wallet-initial-scan-filter"
+            :class="{ 'is-active': onlyInitialScans }"
+          >
+            <el-checkbox v-model="onlyInitialScans">{{ t('初始扫描', 'Initial Scans') }}</el-checkbox>
+            <span class="wallet-initial-scan-count" aria-label="初始扫描待补全卡片数量">{{ initialScanIDs.size }}</span>
+          </div>
         </div>
         <div v-if="viewMode === 'table'" class="wallet-table-sort">
-          <span>排序：</span>
+          <span>{{ t('排序：', 'Sort:') }}</span>
           <el-select v-model="cardSortMode" size="small" aria-label="卡片排序">
-            <el-option v-for="[key, label] in sortOptions" :key="key" :label="label" :value="key" />
+            <el-option
+              v-for="[key, zhLabel, enLabel] in sortOptions"
+              :key="key"
+              :label="t(zhLabel, enLabel || zhLabel)"
+              :value="key"
+            />
           </el-select>
         </div>
       </div>
+      <p role="status" class="visually-hidden">{{ reorderStatusText }}</p>
       <!-- 批量操作工具栏 -->
       <BatchOperationToolbar
         :selected-rows="selectedRows"
@@ -244,6 +266,7 @@
           :visible-columns="visibleColumns"
           :selected-rows="selectedRows"
           :favorite-ids="favoriteIDs"
+          :is-manual-sort="cardSortMode === 'manual'"
           @toggle-favorite="toggleFavorite"
           @edit="editCreditCard"
           @delete="deleteCard"
@@ -252,6 +275,7 @@
           @view-details="viewDetails"
           @annual-fee-qualified="setAnnualFeeQualified"
           @selection-change="handleSelectionChange"
+          @move-card="handleManualMove"
           :row-class-name="getRowClassName"
           ref="creditCardTableRef"
         />
@@ -269,9 +293,19 @@
           @card-number-visibility="handleCardNumberVisibility"
           @cvv-visibility="handleCvvVisibility"
           @selection-change="handleSelectionChange"
+          @move-card="handleManualMove"
+          @reorder-cards="handleManualReorder"
           ref="creditCardCardListRef"
         />
       </Transition>
+
+      <CardScanDialog
+        v-if="scanDialogVisible"
+        v-model:visible="scanDialogVisible"
+        :existing-cards="cardData"
+        @quick-save-initial="handleQuickSaveInitialScan"
+        @apply-to-editor="handleScanApplyToEditor"
+      />
 
       <CreditCardDialog v-if="creditCardData.dialogFormVisible" v-model:visible="creditCardData.dialogFormVisible" :mode="status"
         :initial-data="creditCardData.data" :existing-cards="cardData" @submit="confirmAdd" @cancel="handleDialogCancel" class="mobile-dialog mobile-form" />
@@ -500,14 +534,16 @@ import {
   Filter,
   Lock,
   Search,
-  Wallet
+  Wallet,
+  Camera
 } from '@element-plus/icons-vue'
-import { cardSearchText, matchesCard, sortCards, sortOptions } from '@/utils/cardCatalog'
+import { cardSearchText, matchesCard, normalizeSortMode, sortCards, sortOptions } from '@/utils/cardCatalog'
 import CreditCardTable from '@/components/table/CreditCardTable.vue'
 import BatchOperationToolbar from '@/components/toolbar/BatchOperationToolbar.vue'
 // 懒加载组件
 const CreditCardCardList = defineAsyncComponent(() => import('@/components/card/CreditCardCardList.vue'))
 const CreditCardDialog = defineAsyncComponent(() => import('@/components/dialog/CreditCardDialog.vue'))
+const CardScanDialog = defineAsyncComponent(() => import('@/components/dialog/CardScanDialog.vue'))
 const DeleteConfirmDialog = defineAsyncComponent(() => import('@/components/dialog/DeleteConfirmDialog.vue'))
 const AnnualFeeConfirmDialog = defineAsyncComponent(() => import('@/components/dialog/AnnualFeeConfirmDialog.vue'))
 const TableCustomDialog = defineAsyncComponent(() => import('@/components/dialog/TableCustomDialog.vue'))
@@ -524,12 +560,14 @@ const PasswordSetup = defineAsyncComponent(() => import('@/components/security/P
 import FloatingLockButton from '@/components/security/FloatingLockButton.vue'
 
 import { creditCardOptions } from '@/config/creditCardOptions'
+import { createNewCardData } from '@/config/defaultCardData'
 import SearchForm from '@/components/search/SearchForm.vue'
-import { getCurrentTimestamp } from '@/utils/dateFormatter'
+import { formatByteSize } from '@/utils/cardImageDisplay'
 import { BACKUP_CONSTANTS } from '@/config/constants'
 import { FAVORITES_KEY, readFavoriteIDs } from '@/utils/localFavorites'
 import { saveCardData, saveTableColumns, getTableColumns, CardDataStorage, initializeLocalDatabase } from '@/utils/storage'
 import { useDebouncedRef } from '@/composables/useDebounce'
+import { withPreservedPage } from '@/composables/usePagedCards'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { useTheme } from '@/composables/useTheme'
 import { useAutoLock } from '@/composables/useAutoLock'
@@ -539,7 +577,7 @@ import { PasswordManager } from '@/utils/passwordManager'
 import { escapeHTML } from '@/utils/safeExport'
 import { localDataStore } from '@/utils/indexedDbStorage'
 import { webdavSyncService } from '@/utils/webdavSyncService'
-import { formatCardTimestamp, normalizeCardTimeFields, timestampFromDateInput } from '@/utils/cardTimestamp'
+import { formatCardTimestamp, normalizeCardTimeFields, normalizeCreatedAt, nowCardTimestamp as getCurrentTimestamp, timestampFromDateInput } from '@/utils/cardTimestamp'
 import { bankNamesReferToSameBank } from '@/utils/bankName'
 import {
   AnnualFeeReminderKind,
@@ -561,8 +599,8 @@ import {
 } from '@/utils/systemNotifications'
 
 // 主题与语言控制
-const { isDarkMode, toggleTheme } = inject('theme') || useTheme()
-const { toggleLocale, t } = inject('locale') || useLocale()
+const { isDarkMode, toggleTheme } = inject('theme', null) || useTheme()
+const { toggleLocale, t } = inject('locale', null) || useLocale()
 
 const readLocalPref = (key, fallback = null) => {
   try {
@@ -592,11 +630,16 @@ const setReminderPref = (kind, enabled) => {
 const onlyFavorites = ref(readLocalPref('walletOnlyFavoritesV1') === 'true')
 watch(onlyFavorites, value => writeLocalPref('walletOnlyFavoritesV1', value))
 const favoriteIDs = computed(() => new Set(cardData.value.filter(card => card?.isFavorite === true).map(card => card.id)))
+const onlyInitialScans = ref(readLocalPref('walletOnlyInitialScansV1') === 'true')
+watch(onlyInitialScans, value => writeLocalPref('walletOnlyInitialScansV1', value))
+const initialScanIDs = computed(() => new Set(cardData.value.filter(card => card?.isInitialScan === true).map(card => card.id)))
+const scanDialogVisible = ref(false)
+const reorderStatusText = ref('')
 
 let favoriteUpdateQueue = Promise.resolve()
 const toggleFavorite = (id) => {
   if (!id) return Promise.resolve()
-  const job = favoriteUpdateQueue.then(async () => {
+  const job = favoriteUpdateQueue.then(() => withPreservedPage(async () => {
     if (disposed || !localDataStore.isUnlocked) return
     const target = cardData.value.find(card => card.id === id)
     if (!target) return
@@ -606,7 +649,7 @@ const toggleFavorite = (id) => {
       currentCard.value = { ...currentCard.value, isFavorite: target.isFavorite }
     }
     await persistSyncedMutation()
-  })
+  }))
   favoriteUpdateQueue = job.catch(() => {
     if (!disposed) ElMessage.error('收藏未能保存，请重试')
   })
@@ -648,9 +691,8 @@ const creditCardTableRef = ref(null)
 const creditCardCardListRef = ref(null)
 
 const calendarDay = inject('calendarDay', ref(Date.now()))
-const savedSort = readLocalPref('creditCardSortMode')
-const cardSortMode = ref(sortOptions.some(([key]) => key === savedSort) ? savedSort : 'default')
-watch(cardSortMode, value => writeLocalPref('creditCardSortMode', value))
+const cardSortMode = ref(normalizeSortMode(readLocalPref('creditCardSortMode')))
+watch(cardSortMode, value => writeLocalPref('creditCardSortMode', normalizeSortMode(value)))
 const searchIndex = computed(() => new Map(cardData.value.map(card => [card.id, cardSearchText(card)])))
 
 const viewMode = ref(readLocalPref('creditCardViewMode', 'table'))
@@ -752,18 +794,7 @@ const formatDuration = (milliseconds) => {
   return `${seconds}秒`
 }
 
-const formatBytes = (bytes) => {
-  const normalized = Math.max(0, Number(bytes || 0))
-  if (normalized < 1024) return `${normalized} B`
-  const units = ['KB', 'MB', 'GB']
-  let value = normalized / 1024
-  let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024
-    unitIndex += 1
-  }
-  return `${value.toFixed(1)} ${units[unitIndex]}`
-}
+const formatBytes = formatByteSize
 
 const syncElapsedMs = computed(() => {
   if (syncStatus.value.isSyncing) {
@@ -1038,7 +1069,10 @@ const tableData = computed(() => {
                           form.cardCategory.includes(normalizeCardCategory(card));
     }
 
-    return matchCategoryFilter && matchFormCategory && (!onlyFavorites.value || favoriteIDs.value.has(card.id))
+    return matchCategoryFilter &&
+      matchFormCategory &&
+      (!onlyFavorites.value || favoriteIDs.value.has(card.id)) &&
+      (!onlyInitialScans.value || initialScanIDs.value.has(card.id))
   })
 
   return sortCards(filtered, cardSortMode.value, new Date(calendarDay.value))
@@ -1099,11 +1133,18 @@ const normalizeSyncedCard = (card) => {
   const rawImages = Array.isArray(normalized.cardImages)
     ? markRaw(normalized.cardImages.map(image => (image && typeof image === 'object' ? markRaw(image) : image)))
     : markRaw([])
+  const rawOrder = card?.sortOrder
+  const sortOrder = (rawOrder !== null && rawOrder !== undefined && rawOrder !== '' && Number.isFinite(Number(rawOrder)))
+    ? Math.trunc(Number(rawOrder))
+    : null
   return {
     ...normalized,
     cardImages: rawImages,
     cardCategory: normalizeCardCategory(card),
-    isFavorite: card?.isFavorite === true
+    isFavorite: card?.isFavorite === true,
+    isInitialScan: card?.isInitialScan === true,
+    sortOrder,
+    createdAt: normalizeCreatedAt(card?.createdAt)
   }
 }
 
@@ -1324,6 +1365,117 @@ const confirmDelete = async () => {
   }
 }
 
+const openScanDialog = () => {
+  scanDialogVisible.value = true
+}
+
+const handleQuickSaveInitialScan = async (payload = {}) => {
+  showLoading(t('正在保存初始扫描卡片...', 'Saving initial scan card...'))
+  try {
+    const newCard = normalizeSyncedCard(createNewCardData({
+      cardCategory: payload.cardCategory === 'debit' ? 'debit' : 'credit',
+      country: payload.country || '',
+      bank: payload.bank || '',
+      cardNumber: payload.cardNumber || '',
+      valid: payload.valid || '',
+      type: payload.type || '',
+      level: payload.level || '',
+      isInitialScan: true,
+      cardImages: payload.lowResImage ? [payload.lowResImage] : []
+    }))
+    cardData.value.push(newCard)
+    await persistSyncedMutation()
+    ElMessage.success(t('已保存为“初始扫描”，可随时点击卡片补全详情', 'Saved as Initial Scan. You can complete details anytime.'))
+  } catch (error) {
+    ElMessage.error(error?.message || t('保存初始扫描失败，请重试', 'Failed to save initial scan'))
+  } finally {
+    hideLoading()
+  }
+}
+
+const handleScanApplyToEditor = (payload = {}) => {
+  status.value = 'add'
+  creditCardData.value.data = {
+    cardCategory: payload.cardCategory === 'debit' ? 'debit' : 'credit',
+    country: payload.country || '',
+    bank: payload.bank || '',
+    cardNumber: payload.cardNumber || '',
+    valid: payload.valid || '',
+    type: payload.type || '',
+    level: payload.level || '',
+    cardImages: payload.lowResImage ? [payload.lowResImage] : []
+  }
+  creditCardData.value.dialogFormVisible = true
+}
+
+let manualReorderQueue = Promise.resolve()
+const commitManualOrderSequence = (orderedIds, announcement) => {
+  const job = manualReorderQueue.then(() => withPreservedPage(async () => {
+    if (disposed || !localDataStore.isUnlocked) return
+    const now = getCurrentTimestamp()
+    const cardById = new Map(cardData.value.map(c => [c.id, c]))
+    let changed = false
+    orderedIds.forEach((id, idx) => {
+      const card = cardById.get(id)
+      if (!card) return
+      if (card.sortOrder !== idx) {
+        card.sortOrder = idx
+        card.lastModifyTime = now
+        changed = true
+      }
+    })
+    if (!changed) return
+    await persistSyncedMutation()
+    reorderStatusText.value = announcement
+  }))
+  manualReorderQueue = job.catch(() => {
+    if (!disposed) ElMessage.error(t('卡片排序保存失败，请重试', 'Failed to save card order'))
+  })
+  return manualReorderQueue
+}
+
+const handleManualMove = ({ cardId, direction, neighborId: explicitNeighborId }) => {
+  if (!cardId || !direction) return
+  const visibleIds = tableData.value.map(c => c.id)
+  let neighborId = explicitNeighborId
+  let displayPos = null
+  if (!neighborId) {
+    const visibleIdx = visibleIds.indexOf(cardId)
+    const neighborIdx = visibleIdx + (direction < 0 ? -1 : 1)
+    if (visibleIdx < 0 || neighborIdx < 0 || neighborIdx >= visibleIds.length) return
+    neighborId = visibleIds[neighborIdx]
+    displayPos = neighborIdx + 1
+  } else {
+    const targetIdx = visibleIds.indexOf(neighborId)
+    if (targetIdx >= 0) displayPos = targetIdx + 1
+  }
+
+  const fullOrderedIds = sortCards(cardData.value, 'manual', new Date(calendarDay.value)).map(c => c.id)
+  const fullA = fullOrderedIds.indexOf(cardId)
+  const fullB = fullOrderedIds.indexOf(neighborId)
+  if (fullA < 0 || fullB < 0) return
+  ;[fullOrderedIds[fullA], fullOrderedIds[fullB]] = [fullOrderedIds[fullB], fullOrderedIds[fullA]]
+  const movedCard = cardData.value.find(c => c.id === cardId)
+  const label = movedCard?.alias || movedCard?.bank || t('卡片', 'Card')
+  const announcement = displayPos !== null
+    ? `${label} ${t('已调整至第', 'moved to position')} ${displayPos}`
+    : `${label} ${t('顺序已更新', 'order updated')}`
+  commitManualOrderSequence(fullOrderedIds, announcement)
+}
+
+const handleManualReorder = ({ sourceId, targetId }) => {
+  if (!sourceId || !targetId || sourceId === targetId) return
+  const fullOrderedIds = sortCards(cardData.value, 'manual', new Date(calendarDay.value)).map(c => c.id)
+  const fromIdx = fullOrderedIds.indexOf(sourceId)
+  const toIdx = fullOrderedIds.indexOf(targetId)
+  if (fromIdx < 0 || toIdx < 0) return
+  const [moved] = fullOrderedIds.splice(fromIdx, 1)
+  fullOrderedIds.splice(toIdx, 0, moved)
+  const movedCard = cardData.value.find(c => c.id === sourceId)
+  const label = movedCard?.alias || movedCard?.bank || t('卡片', 'Card')
+  commitManualOrderSequence(fullOrderedIds, `${label} ${t('顺序已更新', 'order updated')}`)
+}
+
 const addCard = () => {
   status.value = 'add'
   creditCardData.value.dialogFormVisible = true
@@ -1343,12 +1495,21 @@ const confirmAdd = async (data) => {
   showLoading(status.value === 'add' ? `正在添加${categoryText}...` : '正在保存修改...')
 
   try {
-    // 添加最后修改时间
+    // 添加最后修改时间与新建创建时间
+    const nowTs = getCurrentTimestamp()
     data.cardCategory = data.cardCategory === 'debit' ? 'debit' : 'credit'
-    data.lastModifyTime = getCurrentTimestamp()
+    data.lastModifyTime = nowTs
     const previousCard = status.value === 'edit'
       ? cardData.value.find(item => item.id === data.id)
       : null
+
+    if (status.value === 'add') {
+      data.createdAt = normalizeCreatedAt(data.createdAt) || nowTs
+    } else if (previousCard) {
+      data.createdAt = normalizeCreatedAt(previousCard.createdAt ?? data.createdAt)
+      if (data.sortOrder === undefined) data.sortOrder = previousCard.sortOrder ?? null
+    }
+    data.isInitialScan = data.isInitialScan === true
 
     // 编辑时首次切换为已达标，需要同时完成当前周期并顺延年费日期。
     if (previousCard && previousCard.isQualified !== '1' && data.isQualified === '1') {
@@ -1356,11 +1517,11 @@ const confirmAdd = async (data) => {
     }
 
     if (status.value === 'add') {
-      cardData.value.push(data)
+      cardData.value.push(normalizeSyncedCard(data))
     } else {
       const index = cardData.value.findIndex(item => item.id === data.id)
       if (index !== -1) {
-        cardData.value[index] = data
+        cardData.value[index] = normalizeSyncedCard(data)
       }
     }
 
@@ -1418,6 +1579,9 @@ const deleteCard = (row) => {
 
 const handleMoreAction = async (command) => {
   switch (command) {
+    case 'scanCard':
+      openScanDialog()
+      break
     case 'cloudSettings':
       showWebDAVConfig()
       break
@@ -2258,6 +2422,7 @@ const shortcuts = {
   'escape': () => {
     // 关闭所有弹窗
     creditCardData.value.dialogFormVisible = false
+    scanDialogVisible.value = false
     deleteDialogVisible.value = false
     showTableCustomDialog.value = false
     detailsVisible.value = false
@@ -2306,6 +2471,7 @@ const handlePasswordSet = () => {
 
 const closeAllDialogsForLock = () => {
   creditCardData.value.dialogFormVisible = false
+  scanDialogVisible.value = false
   deleteDialogVisible.value = false
   settleAnnualFeeConfirm(null)
   showTableCustomDialog.value = false

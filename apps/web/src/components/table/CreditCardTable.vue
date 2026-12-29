@@ -25,7 +25,29 @@
           </el-button>
         </template>
       </el-table-column>
-      <el-table-column type="index" :index="index => (page - 1) * pageSize + index + 1" label="序号" width="60" align="center" fixed />
+      <el-table-column label="序号" width="66" align="center" fixed>
+        <template #default="{ row, $index }">
+          <div class="table-index-cell">
+            <span class="table-index-num">{{ (page - 1) * pageSize + $index + 1 }}</span>
+            <span v-if="isManualSort" class="table-reorder-btns">
+              <button
+                type="button"
+                class="table-move-btn"
+                aria-label="上移卡片"
+                title="上移"
+                @click.stop="$emit('move-card', { cardId: row.id, direction: -1 })"
+              >↑</button>
+              <button
+                type="button"
+                class="table-move-btn"
+                aria-label="下移卡片"
+                title="下移"
+                @click.stop="$emit('move-card', { cardId: row.id, direction: 1 })"
+              >↓</button>
+            </span>
+          </div>
+        </template>
+      </el-table-column>
       <template v-for="column in columns" :key="column.value">
         <el-table-column
           v-if="isColumnVisible(column.value)"
@@ -54,7 +76,16 @@
             </span>
           </template>
           <template v-else-if="column.value === 'bank'" #default="{ row }">
-            <span class="wallet-bank-cell"><WalletBrandMark :bank="row.bank" :country="row.country" /><span>{{ row.bank }}</span></span>
+            <span class="wallet-bank-cell">
+              <WalletBrandMark :bank="row.bank" :country="row.country" />
+              <span>{{ row.bank || (row.isInitialScan ? '待补全银行' : '') }}</span>
+            </span>
+          </template>
+          <template v-else-if="column.value === 'alias'" #default="{ row }">
+            <span class="wallet-alias-cell">
+              <span>{{ row.alias || (row.isInitialScan ? '未命名扫描卡' : '') }}</span>
+              <span v-if="row.isInitialScan" class="initial-scan-badge">初始扫描</span>
+            </span>
           </template>
           <template v-else-if="column.value === 'cvv'" #default="scope">
             <SecureField
@@ -123,6 +154,14 @@
       :style="{ left: contextMenuX + 'px', top: contextMenuY + 'px' }"
     >
       <el-menu>
+        <el-menu-item v-if="isManualSort" index="move-up" @click="handleContextMenuAction('move-up')">
+          <el-icon><ArrowUp /></el-icon>
+          <span>上移一位</span>
+        </el-menu-item>
+        <el-menu-item v-if="isManualSort" index="move-down" @click="handleContextMenuAction('move-down')">
+          <el-icon><ArrowDown /></el-icon>
+          <span>下移一位</span>
+        </el-menu-item>
         <el-menu-item index="annual-fee-qualified" v-if="showAnnualFeeOption" @click="handleSetAnnualFeeQualified">
           <el-icon><Check /></el-icon>
           <span>确认本周期年费已达标</span>
@@ -148,7 +187,7 @@
 import SecureField from '../common/SecureField.vue'
 import WalletPagination from '../common/WalletPagination.vue'
 import WalletBrandMark from '../common/WalletBrandMark.vue'
-import { Edit, View, Delete, Check, Star, StarFilled } from '@element-plus/icons-vue'
+import { Edit, View, Delete, Check, Star, StarFilled, ArrowUp, ArrowDown } from '@element-plus/icons-vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRef, inject } from 'vue'
 import { prepareTableRows } from '@/utils/cardMetrics'
 import { mergePageSelection } from '@/utils/cardPagination'
@@ -176,10 +215,13 @@ export default {
     Edit,
     View,
     Delete,
-    Check
+    Check,
+    ArrowUp,
+    ArrowDown
   },
   props: {
     favoriteIds: { type: Set, default: () => new Set() },
+    isManualSort: { type: Boolean, default: false },
     selectedRows: { type: Array, default: () => [] },
     tableData: {
       type: Array,
@@ -194,7 +236,7 @@ export default {
       default: () => []
     }
   },
-  emits: ['toggle-favorite', 'edit', 'delete', 'card-number-visibility', 'cvv-visibility', 'view-details', 'annual-fee-qualified', 'selection-change'],
+  emits: ['toggle-favorite', 'edit', 'delete', 'card-number-visibility', 'cvv-visibility', 'view-details', 'annual-fee-qualified', 'selection-change', 'move-card'],
   setup(props, { emit }) {
     const contextMenuVisible = ref(false)
     const contextMenuX = ref(0)
@@ -346,6 +388,12 @@ export default {
       if (!selectedRow.value) return
 
       switch (action) {
+        case 'move-up':
+          emit('move-card', { cardId: selectedRow.value.id, direction: -1 })
+          break
+        case 'move-down':
+          emit('move-card', { cardId: selectedRow.value.id, direction: 1 })
+          break
         case 'edit':
           emit('edit', selectedRow.value)
           break
@@ -770,6 +818,34 @@ export default {
 .wallet-bank-cell { display:inline-flex; align-items:center; gap:6px; max-width:100%; }
 .wallet-bank-cell .wallet-brand-mark { width:24px; height:24px; }
 .wallet-bank-cell > span:last-child { min-width:0; overflow-wrap:anywhere; }
+.wallet-alias-cell { display:inline-flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:5px; }
+.initial-scan-badge {
+  display:inline-flex;
+  align-items:center;
+  padding:1px 7px;
+  border-radius:999px;
+  font-size:10.5px;
+  font-weight:600;
+  color:#b45309;
+  background:rgba(245, 158, 11, 0.16);
+  border:1px solid rgba(245, 158, 11, 0.35);
+}
+.table-index-cell { display:inline-flex; align-items:center; justify-content:center; gap:3px; }
+.table-reorder-btns { display:none; flex-direction:column; gap:1px; }
+:deep(.el-table__row:hover) .table-reorder-btns,
+.table-index-cell:focus-within .table-reorder-btns { display:inline-flex; }
+.table-move-btn {
+  appearance:none;
+  border:1px solid var(--el-border-color);
+  background:var(--el-fill-color-blank);
+  color:var(--el-text-color-secondary);
+  border-radius:3px;
+  font-size:10px;
+  line-height:11px;
+  padding:0 3px;
+  cursor:pointer;
+}
+.table-move-btn:hover { color:var(--el-color-primary); border-color:var(--el-color-primary); }
 </style>
 
 <style lang="scss">

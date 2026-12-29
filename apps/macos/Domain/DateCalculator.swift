@@ -43,6 +43,15 @@ public class DateCalculator {
         public let title: String
         public let detail: String
         public let cardName: String
+        public let cardID: String?
+
+        public init(severity: String, title: String, detail: String, cardName: String, cardID: String? = nil) {
+            self.severity = severity
+            self.title = title
+            self.detail = detail
+            self.cardName = cardName
+            self.cardID = cardID
+        }
     }
 
     public static let billWarningDays = 3
@@ -376,23 +385,33 @@ public class DateCalculator {
             return "\(bank) - \(alias)"
         }
 
-        func add(_ severity: String, _ title: String, _ detail: String, card: SharedCard? = nil) {
+        func add(_ severity: String, _ title: String, _ detail: String, card: SharedCard? = nil, cardID: String? = nil) {
             issues.append(
                 DataQualityIssue(
                     severity: severity,
                     title: title,
                     detail: detail,
-                    cardName: card.map(cardName) ?? ""
+                    cardName: card.map(cardName) ?? "",
+                    cardID: cardID ?? card?.id
                 )
             )
         }
 
         for card in cards {
             let cleanNumber = String(card.cardNumber.filter { $0.isNumber })
+            if !cleanNumber.isEmpty {
+                numberGroups[cleanNumber, default: []].append(card)
+            }
+
+            if card.isInitialScan {
+                if !WalletCardRules.hasCompleteRequiredFields(card) {
+                    add("提示", "初始扫描待完善", "该卡片通过初始扫描快速保存，建议补全国家/地区、发卡银行、卡号或有效期。", card: card)
+                }
+                continue
+            }
+
             if cleanNumber.isEmpty {
                 add("严重", "卡号缺失", "无法用于验卡或重复检测。", card: card)
-            } else {
-                numberGroups[cleanNumber, default: []].append(card)
             }
 
             if trimmed(card.bank).isEmpty {
@@ -428,7 +447,7 @@ public class DateCalculator {
         }
 
         for group in numberGroups.values where group.count > 1 {
-            add("严重", "卡号重复", group.map(cardName).joined(separator: "、"))
+            add("严重", "卡号重复", group.map(cardName).joined(separator: "、"), cardID: group.first?.id)
         }
 
         let sharedGroups = Dictionary(grouping: cards.filter {
@@ -445,7 +464,8 @@ public class DateCalculator {
                     "共享额度不一致",
                     group.map { card in
                         "\(trimmed(card.alias).isEmpty ? "未命名卡片" : trimmed(card.alias))：\(card.limit ?? 0)"
-                    }.joined(separator: "、")
+                    }.joined(separator: "、"),
+                    cardID: group.first?.id
                 )
             }
         }

@@ -1,4 +1,25 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct WalletCardReorderDropDelegate: DropDelegate {
+    let targetID: String
+    @Binding var draggedID: String?
+    let onMove: (String, String) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let sourceID = draggedID, sourceID != targetID else { return }
+        onMove(sourceID, targetID)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedID = nil
+        return true
+    }
+}
 
 struct AllCardsView: View {
     let cards: [SharedCard]
@@ -17,6 +38,9 @@ struct AllCardsView: View {
     let onToggleFavorite: (SharedCard) -> Void
     let onBatchUpdate: (Set<String>, BatchUpdateRequest) -> Void
     let onBatchDelete: (Set<String>) -> Void
+    var onQuickSaveScan: ((SharedCard) -> Void)? = nil
+    var onReorder: ((String, String) -> Void)? = nil
+    var onStepOrder: ((String, Int, [String]) -> Void)? = nil
 
     @EnvironmentObject private var appearance: WalletAppearance
     @Environment(\.walletPalette) private var palette
@@ -24,6 +48,9 @@ struct AllCardsView: View {
     @AppStorage(LocalCardPreferences.onlyFavoritesKey) private var onlyFavorites = false
     private var favoriteIDs: Set<String> { Set(cards.filter(\.isFavorite).map(\.id)) }
     @AppStorage("wallet_card_layout") private var layout = "list"
+    @State private var onlyInitialScan = false
+    @State private var showingQuickScan = false
+    @State private var draggedCardID: String?
     @State private var preparedCards: [CardCatalogItem] = []
     @State private var groups: [CardCatalogGroup] = []
     @State private var catalogTask: Task<Void, Never>?
@@ -38,12 +65,14 @@ struct AllCardsView: View {
     @FocusState private var focusedCard: String?
 
     private var query: CardCatalogQuery {
-        CardCatalogQuery(search: searchText, bank: selectedBank, category: cardCategoryFilter, group: groupBy, sort: sortBy)
+        CardCatalogQuery(search: searchText, bank: selectedBank, category: cardCategoryFilter, onlyInitialScan: onlyInitialScan, group: groupBy, sort: sortBy)
     }
     private var visibleItems: [CardCatalogItem] { groups.flatMap(\.items) }
     private var selectedCard: SharedCard? { cards.first { $0.id == selectedCardID } }
     private var reminderCount: Int { preparedCards.filter(\.needsAnnualReview).count }
-    private var hasActiveFilterBadges: Bool { !selectedBank.isEmpty || onlyFavorites }
+    private var initialScanCount: Int { cards.filter(\.isInitialScan).count }
+    private var hasActiveFilterBadges: Bool { !selectedBank.isEmpty || onlyFavorites || onlyInitialScan }
+    private var canManualReorder: Bool { sortBy == .manual && groupBy == .none && !isSelectionMode && onReorder != nil }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -62,9 +91,12 @@ struct AllCardsView: View {
                         Text(cards.isEmpty ? "添加第一张卡片，开始整理你的卡包。" : "试试其他银行名称或卡号后四位。")
                     } actions: {
                         if cards.isEmpty {
-                            Button("添加卡片", action: addCard).buttonStyle(.borderedProminent)
+                            HStack(spacing: 10) {
+                                Button("扫描识卡") { showingQuickScan = true }
+                                Button("添加卡片", action: addCard).buttonStyle(.borderedProminent)
+                            }
                         } else {
-                            Button("清除筛选") { searchText = ""; selectedBank = ""; cardCategoryFilter = .all; onlyFavorites = false }
+                            Button("清除筛选") { searchText = ""; selectedBank = ""; cardCategoryFilter = .all; onlyFavorites = false; onlyInitialScan = false }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,6 +132,18 @@ struct AllCardsView: View {
         .onChange(of: onlyFavorites) { _, _ in refreshGroups() }
         .onDisappear { catalogTask?.cancel() }
         .task(id: searchFocusRequest) { if searchFocusRequest > 0 { searchFocused = true } }
+        .sheet(isPresented: $showingQuickScan) {
+            CardQuickScanSheet(
+                existingCards: cards,
+                defaultCategory: cardCategoryFilter == .debit ? "debit" : "credit",
+                onQuickSaveInitialScan: { quickCard in
+                    onQuickSaveScan?(quickCard)
+                },
+                onContinueEditing: { draftCard in
+                    cardEditRequest = CardEditRequest(mode: "add", card: draftCard, cardCategory: draftCard.cardCategory)
+                }
+            )
+        }
         .sheet(isPresented: $showingBatchEditor) {
             MacBatchEditView(selectedCount: selectedCardIDs.count) { request in
                 onBatchUpdate(selectedCardIDs, request)
@@ -146,6 +190,12 @@ struct AllCardsView: View {
                     .buttonStyle(.plain)
                     .help("前往卡片提醒查看年费详情")
                 }
+                Button { showingQuickScan = true } label: {
+                    Label("扫描识卡", systemImage: "viewfinder")
+                }
+                .controlSize(.regular)
+                .help("从卡面图片识别并自动保存低清正面图，支持一键存为初始扫描")
+
                 Button(action: addCard) { Label("添加卡片", systemImage: "plus") }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
@@ -210,6 +260,30 @@ struct AllCardsView: View {
                 .buttonStyle(.plain)
                 .help(onlyFavorites ? "显示全部卡片" : "只看收藏")
                 .accessibilityLabel(onlyFavorites ? "显示全部卡片" : "只看收藏")
+
+                if initialScanCount > 0 || onlyInitialScan {
+                    Button {
+                        withAnimation(animation) { onlyInitialScan.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 12, weight: .medium))
+                            if initialScanCount > 0 {
+                                Text("\(initialScanCount)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .foregroundStyle(onlyInitialScan ? palette.warning : Color.secondary)
+                        .padding(.horizontal, initialScanCount > 0 ? 8 : 0)
+                        .frame(minWidth: 30, minHeight: 30)
+                        .background(onlyInitialScan ? palette.warning.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .help(onlyInitialScan ? "显示全部卡片" : "只看初始扫描待补全卡片")
+                    .accessibilityLabel(onlyInitialScan ? "显示全部卡片" : "只看初始扫描")
+                }
 
                 WalletChoiceBar(title: "排列方式", selection: $layout, choices: [
                     WalletChoice(value: "list", title: "列表视图", icon: "list.bullet"),
@@ -280,11 +354,27 @@ struct AllCardsView: View {
                 .padding(.vertical, 5)
                 .background(palette.selection, in: Capsule())
             }
+            if onlyInitialScan {
+                HStack(spacing: 5) {
+                    Image(systemName: "viewfinder").font(.system(size: 10.5))
+                    Text("只看初始扫描").font(.system(size: 11.5, weight: .medium))
+                    Button { withAnimation(animation) { onlyInitialScan = false } } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消只看初始扫描")
+                }
+                .foregroundStyle(palette.warning)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(palette.warning.opacity(0.14), in: Capsule())
+            }
             Spacer(minLength: 0)
             Button("清除筛选") {
                 withAnimation(animation) {
                     selectedBank = ""
                     onlyFavorites = false
+                    onlyInitialScan = false
                     cardCategoryFilter = .all
                     searchText = ""
                 }
@@ -411,9 +501,10 @@ struct AllCardsView: View {
         }
     }
 
+    @ViewBuilder
     private func entry(_ item: CardCatalogItem, grid: Bool, scrollTo: @escaping (String) -> Void) -> some View {
         let isSelected = isSelectionMode ? selectedCardIDs.contains(item.id) : selectedCardID == item.id
-        return Button {
+        let baseRow = Button {
             focusedCard = item.id
             if isSelectionMode {
                 if selectedCardIDs.contains(item.id) { selectedCardIDs.remove(item.id) } else { selectedCardIDs.insert(item.id) }
@@ -427,6 +518,7 @@ struct AllCardsView: View {
                 selected: isSelected,
                 selectionMode: isSelectionMode,
                 isFavorite: favoriteIDs.contains(item.id),
+                canReorder: canManualReorder,
                 compact: appearance.compactList
             )
         }
@@ -442,11 +534,34 @@ struct AllCardsView: View {
         .onKeyPress(.upArrow) { moveSelection(from: item.id, step: -1, scrollTo: scrollTo); return .handled }
         .onKeyPress(.downArrow) { moveSelection(from: item.id, step: 1, scrollTo: scrollTo); return .handled }
         .contextMenu {
+            if item.card.isInitialScan {
+                Button { edit(item.card) } label: {
+                    Label("补全扫描信息", systemImage: "viewfinder")
+                }
+                Divider()
+            }
             Button { onToggleFavorite(item.card) } label: {
                 Label(item.card.isFavorite ? "取消收藏" : "收藏卡片", systemImage: item.card.isFavorite ? "star.slash" : "star")
             }
             Button("查看完整详情") { detailCard = item.card }
             Button("编辑卡片") { edit(item.card) }
+            if sortBy == .manual, let onStepOrder {
+                let ids = visibleItems.map(\.id)
+                let idx = ids.firstIndex(of: item.id) ?? 0
+                Divider()
+                Button {
+                    onStepOrder(item.id, -1, ids)
+                } label: {
+                    Label("上移一位", systemImage: "arrow.up")
+                }
+                .disabled(idx <= 0)
+                Button {
+                    onStepOrder(item.id, 1, ids)
+                } label: {
+                    Label("下移一位", systemImage: "arrow.down")
+                }
+                .disabled(idx >= ids.count - 1)
+            }
             if item.card.cardCategory != "debit" {
                 Divider()
                 Button("确认本周期已达标") { onUpdateStatus(item.card, "1") }
@@ -455,6 +570,26 @@ struct AllCardsView: View {
             }
             Divider()
             Button("删除卡片", role: .destructive) { onDelete(item.card) }
+        }
+
+        if canManualReorder {
+            baseRow
+                .onDrag {
+                    draggedCardID = item.id
+                    return NSItemProvider(object: item.id as NSString)
+                }
+                .onDrop(
+                    of: [UTType.text],
+                    delegate: WalletCardReorderDropDelegate(
+                        targetID: item.id,
+                        draggedID: $draggedCardID,
+                        onMove: { sourceID, targetID in
+                            onReorder?(sourceID, targetID)
+                        }
+                    )
+                )
+        } else {
+            baseRow
         }
     }
 
@@ -506,14 +641,25 @@ struct WalletCatalogRow: View {
     let selected: Bool
     let selectionMode: Bool
     var isFavorite: Bool = false
+    var canReorder: Bool = false
     let compact: Bool
     @Environment(\.walletPalette) private var palette
     @Environment(\.walletAnimation) private var animation
     @State private var hovered = false
 
+    private var bankTitle: String {
+        let trimmed = item.card.bank.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? String(localized: "待补充银行") : trimmed
+    }
+
     private var displayTitle: String {
-        if let alias = item.card.alias, !alias.isEmpty { return alias }
-        return item.card.bank
+        if let alias = item.card.alias, !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return alias }
+        return bankTitle
+    }
+
+    private var numberTailText: String {
+        let digits = WalletCardRules.normalizedDigits(item.card.cardNumber)
+        return digits.isEmpty ? String(localized: "待补充卡号") : String(localized: "尾号 \(String(digits.suffix(4)))")
     }
 
     var body: some View {
@@ -545,7 +691,7 @@ struct WalletCatalogRow: View {
                                     .lineLimit(1)
                             }
                             Text(item.card.cardCategory == "debit"
-                                 ? "\(item.card.bank) · \(String(localized: "储蓄卡"))"
+                                 ? "\(bankTitle) · \(String(localized: "储蓄卡"))"
                                  : (item.card.isSharedLimit
                                     ? "\(WalletFormat.amount(item.card.limit, currency: item.card.type)) · \(String(localized: "共享"))"
                                     : WalletFormat.amount(item.card.limit, currency: item.card.type)))
@@ -555,7 +701,11 @@ struct WalletCatalogRow: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        WalletAnnualBadge(card: item.card)
+                        if item.card.isInitialScan {
+                            WalletInitialScanBadge()
+                        } else {
+                            WalletAnnualBadge(card: item.card)
+                        }
                     }
                     .padding(.horizontal, 2)
                 }
@@ -574,6 +724,12 @@ struct WalletCatalogRow: View {
                     if selectionMode {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selected ? palette.accent : Color.secondary)
+                    } else if canReorder {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 14)
+                            .accessibilityHidden(true)
                     }
                     WalletBankLogo(bank: item.card.bank, country: item.card.country, width: 32, height: 32)
                         .accessibilityHidden(true)
@@ -585,11 +741,15 @@ struct WalletCatalogRow: View {
                                     .foregroundStyle(palette.accent)
                                     .accessibilityLabel("已收藏")
                             }
-                            Text(item.card.bank)
+                            Text(bankTitle)
                                 .font(.system(size: 13, weight: .semibold))
                                 .lineLimit(1)
+                            if item.card.isInitialScan {
+                                WalletInitialScanBadge()
+                            }
                         }
-                        Text("\(item.card.alias?.isEmpty == false ? item.card.alias! : (item.card.level ?? "")) · 尾号 \(String(item.card.cardNumber.suffix(4)))")
+                        let subtitleLead = item.card.alias?.isEmpty == false ? item.card.alias! : (item.card.level ?? "")
+                        Text(subtitleLead.isEmpty ? numberTailText : "\(subtitleLead) · \(numberTailText)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -637,9 +797,18 @@ private struct WalletCardInspector: View {
     @Environment(\.walletPalette) private var palette
     @State private var copied = false
 
+    private var displayBank: String {
+        let trimmed = card.bank.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? String(localized: "待补充银行") : trimmed
+    }
+
     private var titleText: String {
-        if let alias = card.alias, !alias.isEmpty { return alias }
-        return card.bank
+        if let alias = card.alias, !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return alias }
+        return displayBank
+    }
+
+    private var cleanDigits: String {
+        WalletCardRules.normalizedDigits(card.cardNumber)
     }
 
     var body: some View {
@@ -674,8 +843,17 @@ private struct WalletCardInspector: View {
                     .accessibilityLabel("查看完整详情")
                 }
 
-                WalletCardFace(card: card).frame(height: 152)
+                WalletCardFlipShowcase(card: card, height: 152)
                 CardAttachmentStrip(images: card.cardImages)
+
+                if card.isInitialScan {
+                    HStack(spacing: 8) {
+                        WalletInitialScanBadge()
+                        Text("待补全扫描信息")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 // 卡片名称、元信息与核心操作
                 VStack(alignment: .leading, spacing: 10) {
@@ -684,13 +862,13 @@ private struct WalletCardInspector: View {
                             .font(.system(size: 16.5, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 6) {
-                            Text("\(card.bank) · 尾号 \(String(card.cardNumber.suffix(4)))")
+                            Text(cleanDigits.isEmpty ? displayBank : "\(displayBank) · 尾号 \(String(cleanDigits.suffix(4)))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             if let currency = card.type, !currency.isEmpty {
-                                Text("\(card.country) · \(currency)")
+                                Text([card.country, currency].filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6)
@@ -709,13 +887,14 @@ private struct WalletCardInspector: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
-                                .foregroundStyle(copied ? palette.success : palette.accent)
+                                .foregroundStyle(cleanDigits.isEmpty ? Color.secondary : (copied ? palette.success : palette.accent))
                                 .background(palette.selection, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
+                        .disabled(cleanDigits.isEmpty)
 
                         Button(action: onEdit) {
-                            Label("编辑卡片", systemImage: "pencil")
+                            Label(card.isInitialScan ? "补全信息" : "编辑卡片", systemImage: "pencil")
                                 .font(.system(size: 12, weight: .medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)

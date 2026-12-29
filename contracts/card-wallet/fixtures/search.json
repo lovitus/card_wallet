@@ -505,5 +505,57 @@
       "a",
       "b"
     ]
+  },
+  {
+    "name": "search-initial-scan-zh",
+    "query": "初始扫描",
+    "cards": [
+      {
+        "id": "scan-1",
+        "bank": "",
+        "country": "",
+        "cardNumber": "4111",
+        "cardCategory": "credit",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "normal-1",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000002000
+      }
+    ],
+    "expected": [
+      "scan-1"
+    ]
+  },
+  {
+    "name": "search-initial-scan-en",
+    "query": "INITIAL SCAN",
+    "cards": [
+      {
+        "id": "scan-1",
+        "bank": "",
+        "country": "",
+        "cardNumber": "4111",
+        "cardCategory": "credit",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "normal-1",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000002000
+      }
+    ],
+    "expected": [
+      "scan-1"
+    ]
   }
 ]

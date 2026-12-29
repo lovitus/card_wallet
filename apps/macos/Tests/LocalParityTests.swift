@@ -67,6 +67,115 @@ final class LocalParityTests: XCTestCase {
         XCTAssertEqual(result.cardNumber, "4111111111111111")
         XCTAssertEqual(result.valid, "08/29")
     }
+
+    func testCardImageOCRDisambiguatesLookalikesValidThruAmexAndBank() {
+        let embossed = CardImageOCR.parse(lines: [
+            "招商银行",
+            "4111 1111 1111 111O",
+            "VALID FROM 08/24",
+            "VALID THRU 08/29",
+            "PLATINUM"
+        ])
+        XCTAssertEqual(embossed.cardNumber, "4111111111111110")
+        XCTAssertEqual(embossed.valid, "08/29")
+        XCTAssertEqual(embossed.bank, "招商银行")
+        XCTAssertEqual(embossed.country, "中国")
+
+        let amex = CardImageOCR.parse(lines: ["AMERICAN EXPRESS", "3782", "822463", "10005", "06/24  06/30"])
+        XCTAssertEqual(amex.cardNumber, "378282246310005")
+        XCTAssertEqual(amex.valid, "06/30")
+    }
+
+    func testOptionalContractFieldsOmitDefaultsAndRoundTripWhenSet() throws {
+        var card = SharedCard(
+            id: "opt-1",
+            country: "CN",
+            bank: "Test Bank",
+            cardNumber: "4111111111111111",
+            cardImages: [CardImageAsset(id: "img-1", data: "AQID")]
+        )
+        let defaultJSON = try JSONDecoder().decode([String: CardJSONValue].self, from: JSONEncoder().encode(card))
+        XCTAssertNil(defaultJSON["sortOrder"])
+        XCTAssertNil(defaultJSON["createdAt"])
+        XCTAssertNil(defaultJSON["isInitialScan"])
+        if case let .array(images)? = defaultJSON["cardImages"], case let .object(first)? = images.first {
+            XCTAssertNil(first["side"])
+        } else {
+            XCTFail("Expected cardImages array")
+        }
+
+        card.sortOrder = 3
+        card.createdAt = 1_760_000_001_000
+        card.isInitialScan = true
+        card.cardImages = CardImageAsset.assigningSide(
+            "front",
+            to: "img-1",
+            in: card.cardImages + [CardImageAsset(id: "img-2", data: "AQID", side: "front")]
+        )
+        XCTAssertEqual(card.cardImages.first(where: { $0.id == "img-1" })?.side, "front")
+        XCTAssertNil(card.cardImages.first(where: { $0.id == "img-2" })?.side)
+
+        let setJSON = try JSONDecoder().decode([String: CardJSONValue].self, from: JSONEncoder().encode(card))
+        XCTAssertEqual(setJSON["sortOrder"], .number(3))
+        XCTAssertEqual(setJSON["createdAt"], .number(1_760_000_001_000))
+        XCTAssertEqual(setJSON["isInitialScan"], .bool(true))
+
+        let roundTripped = try JSONDecoder().decode(CardSyncRecord.self, from: JSONEncoder().encode(CardSyncRecord.legacyActive(card)))
+        XCTAssertEqual(roundTripped.card?.sortOrder, 3)
+        XCTAssertEqual(roundTripped.card?.createdAt, 1_760_000_001_000)
+        XCTAssertEqual(roundTripped.card?.isInitialScan, true)
+        XCTAssertEqual(roundTripped.card?.cardImages.first?.side, "front")
+    }
+
+    func testLegacyMigrationNeverBackfillsCreatedAtAndInitialScanAutoClearsOnCompletion() {
+        let migrated = DataMigrationManager.migrateSingleCard([
+            "id": "legacy-no-created",
+            "cardNumber": "4111111111111111",
+            "lastModifyTime": 1_700_000_000_000
+        ])
+        XCTAssertNil(migrated.createdAt)
+        XCTAssertNil(migrated.sortOrder)
+        XCTAssertFalse(migrated.isInitialScan)
+
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        let quickScan = SharedCard(
+            id: "scan-draft",
+            country: "",
+            bank: "",
+            cardNumber: "4111",
+            valid: "",
+            isInitialScan: true
+        )
+        let afterQuickAdd = CardEditing.applySubmission(quickScan, previous: nil, to: [], now: now)
+        let savedDraft = afterQuickAdd[0]
+        XCTAssertTrue(savedDraft.isInitialScan)
+        XCTAssertEqual(savedDraft.createdAt, 1_770_000_000_000)
+        XCTAssertTrue(WalletCardRules.matches(savedDraft, query: "初始扫描"))
+        XCTAssertTrue(WalletCardRules.matches(savedDraft, query: "initial scan"))
+
+        var completed = savedDraft
+        completed.country = "中国"
+        completed.bank = "招商银行"
+        completed.cardNumber = "4111111111111111"
+        completed.valid = "08/29"
+        let afterComplete = CardEditing.applySubmission(completed, previous: savedDraft, to: afterQuickAdd, now: now.addingTimeInterval(60))
+        XCTAssertFalse(afterComplete[0].isInitialScan)
+        XCTAssertEqual(afterComplete[0].createdAt, 1_770_000_000_000)
+    }
+
+    func testManualReorderAndDuplicateIssueCardID() {
+        let a = SharedCard(id: "a", country: "CN", bank: "CMB", cardNumber: "4111111111111111", valid: "08/29")
+        let b = SharedCard(id: "b", country: "US", bank: "Chase", cardNumber: "4111 1111 1111 1111", valid: "09/29")
+        let c = SharedCard(id: "c", country: "HK", bank: "HSBC", cardNumber: "5555555555554444", valid: "10/29")
+
+        let reordered = CardEditing.applyingManualReorder(moving: "b", to: "a", in: [a, b, c])
+        let catalogOrder = CardCatalog.groups(items: reordered.map(CardCatalogItem.init), query: CardCatalogQuery()).flatMap(\.items).map(\.id)
+        XCTAssertEqual(catalogOrder.first, "b")
+
+        let issues = DateCalculator.analyzeDataQuality(cards: [a, b])
+        let dup = issues.first { $0.title == "卡号重复" }
+        XCTAssertNotNil(dup?.cardID)
+    }
     func testFavoriteFieldEncodesOnlyWhenTrueAndSurvivesSyncRecordRoundTrip() throws {
         var card = SharedCard(id: "fav-1", country: "CN", bank: "Test Bank", cardNumber: "4111111111111111")
         let defaultJSON = try JSONDecoder().decode([String: CardJSONValue].self, from: JSONEncoder().encode(card))

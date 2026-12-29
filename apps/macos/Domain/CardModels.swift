@@ -86,7 +86,29 @@ public struct CardImageAsset: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Double
     public var source: String
     public var name: String
+    public var side: String?
     public var extraFields: [String: CardJSONValue] = [:]
+
+    public static func normalizedSide(_ value: String?) -> String? {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              raw == "front" || raw == "back" else {
+            return nil
+        }
+        return raw
+    }
+
+    public static func assigningSide(_ side: String?, to targetID: String, in images: [CardImageAsset]) -> [CardImageAsset] {
+        let normalized = normalizedSide(side)
+        return images.map { item in
+            var copy = item
+            if item.id == targetID {
+                copy.side = normalized
+            } else if let normalized, copy.side == normalized {
+                copy.side = nil
+            }
+            return copy
+        }
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -95,6 +117,7 @@ public struct CardImageAsset: Codable, Identifiable, Hashable, Sendable {
         createdAt: Double = DataMigrationManager.currentTimestampMilliseconds(),
         source: String = "mac_upload",
         name: String = "",
+        side: String? = nil,
         extraFields: [String: CardJSONValue] = [:]
     ) {
         self.id = id
@@ -103,9 +126,10 @@ public struct CardImageAsset: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.source = source
         self.name = name
+        self.side = Self.normalizedSide(side)
         self.extraFields = extraFields
     }
-    private enum CodingKeys: String, CodingKey, CaseIterable { case id, mimeType, data, createdAt, source, name }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, mimeType, data, createdAt, source, name, side }
     static let knownFieldNames = Set(CodingKeys.allCases.map(\.rawValue))
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +139,7 @@ public struct CardImageAsset: Codable, Identifiable, Hashable, Sendable {
         createdAt = try container.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
         source = try container.decodeIfPresent(String.self, forKey: .source) ?? "manual"
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        side = Self.normalizedSide(try container.decodeIfPresent(String.self, forKey: .side))
         extraFields = try CardFutureFields.decode(from: decoder, known: Self.knownFieldNames)
     }
     public func encode(to encoder: Encoder) throws {
@@ -126,6 +151,9 @@ public struct CardImageAsset: Codable, Identifiable, Hashable, Sendable {
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(source, forKey: .source)
         try container.encode(name, forKey: .name)
+        if let normalizedSide = Self.normalizedSide(side) {
+            try container.encode(normalizedSide, forKey: .side)
+        }
     }
 
 }
@@ -164,6 +192,10 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
     public var isSharedLimit: Bool
     public var isFavorite: Bool
     public var cardImages: [CardImageAsset]
+    public var sortOrder: Int?
+    /// 卡片创建时间：毫秒时间戳（仅新建卡片时生成，旧数据缺失时保持 nil）
+    public var createdAt: Double?
+    public var isInitialScan: Bool
     public var extraFields: [String: CardJSONValue] = [:]
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -191,6 +223,9 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
         case isSharedLimit
         case isFavorite
         case cardImages
+        case sortOrder
+        case createdAt
+        case isInitialScan
     }
 
     static let knownFieldNames = Set(CodingKeys.allCases.map(\.rawValue))
@@ -220,6 +255,9 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
         isSharedLimit: Bool = true,
         isFavorite: Bool = false,
         cardImages: [CardImageAsset] = [],
+        sortOrder: Int? = nil,
+        createdAt: Double? = nil,
+        isInitialScan: Bool = false,
         extraFields: [String: CardJSONValue] = [:]
     ) {
         self.id = id
@@ -246,6 +284,9 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
         self.isSharedLimit = isSharedLimit
         self.isFavorite = isFavorite
         self.cardImages = cardImages
+        self.sortOrder = sortOrder
+        self.createdAt = Self.normalizedPositiveTimestamp(createdAt)
+        self.isInitialScan = isInitialScan
         self.extraFields = extraFields
     }
 
@@ -280,6 +321,9 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
         } else {
             self.cardImages = []
         }
+        self.sortOrder = Self.decodeInt(container, forKey: .sortOrder)
+        self.createdAt = Self.normalizedPositiveTimestamp(Self.decodeTimestamp(container, forKey: .createdAt))
+        self.isInitialScan = Self.decodeBool(container, forKey: .isInitialScan) ?? false
         self.extraFields = try CardFutureFields.decode(from: decoder, known: Self.knownFieldNames)
     }
 
@@ -312,6 +356,13 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
             try container.encode(true, forKey: .isFavorite)
         }
         try container.encode(cardImages, forKey: .cardImages)
+        try container.encodeIfPresent(sortOrder, forKey: .sortOrder)
+        if let createdAt = Self.normalizedPositiveTimestamp(createdAt) {
+            try container.encode(createdAt, forKey: .createdAt)
+        }
+        if isInitialScan {
+            try container.encode(true, forKey: .isInitialScan)
+        }
     }
 
     private static func decodeString(_ container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> String? {
@@ -360,6 +411,26 @@ public struct SharedCard: Codable, Identifiable, Hashable, Sendable {
         return nil
     }
 
+    private static func normalizedPositiveTimestamp(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0 else { return nil }
+        return value
+    }
+
+    private static func decodeInt(_ container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> Int? {
+        if let value = try? container.decode(Int.self, forKey: key) {
+            return value
+        }
+        if let value = try? container.decode(Double.self, forKey: key),
+           value.isFinite, value.rounded() == value,
+           value >= Double(Int.min), value < Double(Int.max) {
+            return Int(value)
+        }
+        if let value = try? container.decode(String.self, forKey: key) {
+            return Int(value.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return nil
+    }
+
     private static func decodeBool(_ container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) -> Bool? {
         if let value = try? container.decode(Bool.self, forKey: key) {
             return value
@@ -399,6 +470,11 @@ public enum GroupOption: String, CaseIterable, Identifiable, Sendable {
 
 /// 排序方式选项
 public enum SortOption: String, CaseIterable, Identifiable, Sendable {
+    case manual = "手动排序"
+    case addedTime = "添加时间"
+    case countryAsc = "按国家排序"
+    case annualFeeDesc = "按年费金额排序"
+    case expiryAsc = "按过期时间排序"
     case limitDesc = "额度从高到低"
     case limitAsc = "额度从低到高"
     case daysDesc = "免息期从长到短"
@@ -406,9 +482,29 @@ public enum SortOption: String, CaseIterable, Identifiable, Sendable {
     case lastModify = "最近修改时间"
 
     public var id: String { self.rawValue }
+
+    public var contractKey: String {
+        switch self {
+        case .manual: return "manual"
+        case .addedTime: return "addedTime"
+        case .countryAsc: return "country-asc"
+        case .annualFeeDesc: return "fee-desc"
+        case .expiryAsc: return "expiry-asc"
+        case .limitDesc: return "limit-desc"
+        case .limitAsc: return "limit-asc"
+        case .daysDesc: return "interest-desc"
+        case .daysAsc: return "interest-asc"
+        case .lastModify: return "modifyTime"
+        }
+    }
     
     public var icon: String {
         switch self {
+        case .manual: return "hand.draw.fill"
+        case .addedTime: return "calendar.badge.plus"
+        case .countryAsc: return "globe"
+        case .annualFeeDesc: return "banknote.fill"
+        case .expiryAsc: return "calendar.badge.exclamationmark"
         case .limitDesc: return "arrow.up.circle.fill"
         case .limitAsc: return "arrow.down.circle.fill"
         case .daysDesc: return "clock.fill"

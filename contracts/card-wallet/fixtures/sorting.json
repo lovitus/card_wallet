@@ -348,5 +348,520 @@
       "c",
       "d"
     ]
+  },
+  {
+    "name": "manual",
+    "key": "manual",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "u-b",
+        "bank": "Chase",
+        "country": "US",
+        "alias": "Sapphire",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "p-tie-2",
+        "bank": "HSBC",
+        "country": "HK",
+        "alias": "Card",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "sortOrder": 1,
+        "lastModifyTime": 1760000002000
+      },
+      {
+        "id": "u-a2",
+        "bank": "CMB",
+        "country": "CN",
+        "alias": "Classic",
+        "cardNumber": "6225888888889999",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000003000
+      },
+      {
+        "id": "p-first",
+        "bank": "SMBC",
+        "country": "JP",
+        "alias": "Olive",
+        "cardNumber": "3528000000000000",
+        "cardCategory": "debit",
+        "sortOrder": 0,
+        "lastModifyTime": 1760000004000
+      },
+      {
+        "id": "u-a",
+        "bank": "CMB",
+        "country": "CN",
+        "alias": "Classic",
+        "cardNumber": "6225888888881234",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000005000
+      },
+      {
+        "id": "p-tie-1",
+        "bank": "BOC",
+        "country": "HK",
+        "alias": "Card",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "credit",
+        "sortOrder": 1,
+        "lastModifyTime": 1760000002000
+      }
+    ],
+    "expected": [
+      "p-first",
+      "p-tie-1",
+      "p-tie-2",
+      "u-a",
+      "u-a2",
+      "u-b"
+    ]
+  },
+  {
+    "name": "addedTime",
+    "key": "addedTime",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "edited-old",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "createdAt": 1760000001000,
+        "lastModifyTime": 1760000009000
+      },
+      {
+        "id": "legacy-mid-b",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000003000
+      },
+      {
+        "id": "newest",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "createdAt": 1760000005000,
+        "lastModifyTime": 1760000005000
+      },
+      {
+        "id": "created-mid-a",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "debit",
+        "createdAt": 1760000003000,
+        "lastModifyTime": 1760000008000
+      }
+    ],
+    "expected": [
+      "newest",
+      "created-mid-a",
+      "legacy-mid-b",
+      "edited-old"
+    ]
+  },
+  {
+    "name": "added-asc",
+    "key": "added-asc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "edited-old",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "createdAt": 1760000001000,
+        "lastModifyTime": 1760000009000
+      },
+      {
+        "id": "legacy-mid-b",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000003000
+      },
+      {
+        "id": "newest",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "createdAt": 1760000005000,
+        "lastModifyTime": 1760000005000
+      },
+      {
+        "id": "created-mid-a",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "debit",
+        "createdAt": 1760000003000,
+        "lastModifyTime": 1760000008000
+      }
+    ],
+    "expected": [
+      "edited-old",
+      "created-mid-a",
+      "legacy-mid-b",
+      "newest"
+    ]
+  },
+  {
+    "name": "country-asc",
+    "key": "country-asc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "empty-2",
+        "bank": "Alpha",
+        "country": "   ",
+        "alias": "One",
+        "cardNumber": "4111",
+        "cardCategory": "credit",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "us-1",
+        "bank": "Chase",
+        "country": "US",
+        "alias": "Sapphire",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "hk-b",
+        "bank": "HSBC",
+        "country": "HK",
+        "alias": "Red",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "hk-a2",
+        "bank": "BOC",
+        "country": " HK ",
+        "alias": "Dual",
+        "cardNumber": "6221260000000002",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "hk-a1",
+        "bank": "BOC",
+        "country": "HK",
+        "alias": "Dual",
+        "cardNumber": "6221260000000001",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "cn-1",
+        "bank": "CMB",
+        "country": "CN",
+        "alias": "Young",
+        "cardNumber": "6225888888881234",
+        "cardCategory": "credit",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "empty-1",
+        "bank": "Alpha",
+        "country": "",
+        "alias": "One",
+        "cardNumber": "4222",
+        "cardCategory": "credit",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      }
+    ],
+    "expected": [
+      "cn-1",
+      "hk-a1",
+      "hk-a2",
+      "hk-b",
+      "us-1",
+      "empty-1",
+      "empty-2"
+    ]
+  },
+  {
+    "name": "fee-desc",
+    "key": "fee-desc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "waived",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "annualFee": 2000,
+        "isQualified": "3",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "mid",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "annualFee": 680.5,
+        "isQualified": "1",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "debit",
+        "bank": "Demo Bank",
+        "country": "JP",
+        "cardNumber": "3528000000000000",
+        "cardCategory": "debit",
+        "annualFee": 500,
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "high",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "annualFee": 3600,
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "zero",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "credit",
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      }
+    ],
+    "expected": [
+      "high",
+      "mid",
+      "debit",
+      "waived",
+      "zero"
+    ]
+  },
+  {
+    "name": "fee-asc",
+    "key": "fee-asc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "waived",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "annualFee": 2000,
+        "isQualified": "3",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "mid",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "annualFee": 680.5,
+        "isQualified": "1",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "debit",
+        "bank": "Demo Bank",
+        "country": "JP",
+        "cardNumber": "3528000000000000",
+        "cardCategory": "debit",
+        "annualFee": 500,
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "high",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "annualFee": 3600,
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "zero",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "credit",
+        "isQualified": "2",
+        "lastModifyTime": 1760000001000
+      }
+    ],
+    "expected": [
+      "debit",
+      "waived",
+      "zero",
+      "mid",
+      "high"
+    ]
+  },
+  {
+    "name": "expiry-asc",
+    "key": "expiry-asc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "missing-valid",
+        "bank": "",
+        "country": "",
+        "cardNumber": "4111",
+        "cardCategory": "credit",
+        "valid": "",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-30-08",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "valid": "8/2030",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-26-03-b",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "valid": "2026-03",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "invalid-month",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "credit",
+        "valid": "13/28",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-25-12",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "valid": "12/25",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-26-03-a",
+        "bank": "Demo Bank",
+        "country": "JP",
+        "cardNumber": "3528000000000000",
+        "cardCategory": "debit",
+        "valid": "03/26",
+        "lastModifyTime": 1760000001000
+      }
+    ],
+    "expected": [
+      "exp-25-12",
+      "exp-26-03-a",
+      "exp-26-03-b",
+      "exp-30-08",
+      "invalid-month",
+      "missing-valid"
+    ]
+  },
+  {
+    "name": "expiry-desc",
+    "key": "expiry-desc",
+    "today": "2026-09-02",
+    "cards": [
+      {
+        "id": "missing-valid",
+        "bank": "",
+        "country": "",
+        "cardNumber": "4111",
+        "cardCategory": "credit",
+        "valid": "",
+        "isInitialScan": true,
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-30-08",
+        "bank": "Demo Bank",
+        "country": "US",
+        "cardNumber": "378282246310005",
+        "cardCategory": "credit",
+        "valid": "8/2030",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-26-03-b",
+        "bank": "Demo Bank",
+        "country": "HK",
+        "cardNumber": "5555555555554444",
+        "cardCategory": "credit",
+        "valid": "2026-03",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "invalid-month",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "6221260000000000",
+        "cardCategory": "credit",
+        "valid": "13/28",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-25-12",
+        "bank": "Demo Bank",
+        "country": "CN",
+        "cardNumber": "4111111111111111",
+        "cardCategory": "credit",
+        "valid": "12/25",
+        "lastModifyTime": 1760000001000
+      },
+      {
+        "id": "exp-26-03-a",
+        "bank": "Demo Bank",
+        "country": "JP",
+        "cardNumber": "3528000000000000",
+        "cardCategory": "debit",
+        "valid": "03/26",
+        "lastModifyTime": 1760000001000
+      }
+    ],
+    "expected": [
+      "exp-30-08",
+      "exp-26-03-a",
+      "exp-26-03-b",
+      "exp-25-12",
+      "invalid-month",
+      "missing-valid"
+    ]
   }
 ]

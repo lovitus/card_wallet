@@ -11,7 +11,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.util.Locale
 
 object FlexibleStringSerializer : KSerializer<String> {
     override val descriptor: SerialDescriptor =
@@ -91,5 +93,82 @@ object FlexibleLongSerializer : KSerializer<Long> {
 
     override fun serialize(encoder: Encoder, value: Long) {
         encoder.encodeLong(value)
+    }
+}
+
+/** Boolean serializer that defaults to false on null/blank JSON values (for opt-in flags like isFavorite / isInitialScan). */
+object FlexibleFalseBooleanSerializer : KSerializer<Boolean> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleFalseBoolean", PrimitiveKind.BOOLEAN)
+
+    override fun deserialize(decoder: Decoder): Boolean {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element is JsonNull) return false
+            val primitive = element as? JsonPrimitive ?: return false
+            primitive.booleanOrNull?.let { return it }
+            return when (primitive.content.trim().lowercase(Locale.ROOT)) {
+                "true", "1", "yes", "y" -> true
+                else -> false
+            }
+        }
+        return decoder.decodeBoolean()
+    }
+
+    override fun serialize(encoder: Encoder, value: Boolean) {
+        encoder.encodeBoolean(value)
+    }
+}
+
+object FlexibleNullableIntSerializer : KSerializer<Int?> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleNullableInt", PrimitiveKind.INT)
+
+    override fun deserialize(decoder: Decoder): Int? {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element is JsonNull) return null
+            val primitive = element as? JsonPrimitive ?: return null
+            primitive.intOrNull?.let { return it }
+            primitive.longOrNull?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.let { return it.toInt() }
+            primitive.doubleOrNull?.takeIf { it.isFinite() && it % 1.0 == 0.0 && it in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble() }?.let {
+                return it.toInt()
+            }
+            return primitive.content.trim().toIntOrNull()
+        }
+        return decoder.decodeInt()
+    }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    override fun serialize(encoder: Encoder, value: Int?) {
+        if (value == null) encoder.encodeNull() else encoder.encodeInt(value)
+    }
+}
+
+object FlexibleCardImageSideSerializer : KSerializer<String?> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("FlexibleCardImageSide", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): String? {
+        if (decoder is JsonDecoder) {
+            val element = decoder.decodeJsonElement()
+            if (element is JsonNull) return null
+            val primitive = element as? JsonPrimitive ?: return null
+            return when (primitive.content.trim().lowercase(Locale.ROOT)) {
+                "front" -> "front"
+                "back" -> "back"
+                else -> null
+            }
+        }
+        return when (decoder.decodeString().trim().lowercase(Locale.ROOT)) {
+            "front" -> "front"
+            "back" -> "back"
+            else -> null
+        }
+    }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    override fun serialize(encoder: Encoder, value: String?) {
+        if (value == "front" || value == "back") encoder.encodeString(value) else encoder.encodeNull()
     }
 }
