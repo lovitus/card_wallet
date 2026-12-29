@@ -61,6 +61,37 @@ class LocalDataCipherTest {
         }
     }
 
+    @Test fun envelopeCipherEvictsCachedDekWhenMasterKeyDeleted() {
+        val master = cipher()
+        val tempDir = Files.createTempDirectory("dek-revoked-test").toFile()
+        try {
+            var keyPresent = true
+            val dekFile = File(tempDir, "revoked.dek")
+            val envCipher = EnvelopeLocalRecordCipher(
+                masterCipher = master,
+                dekFile = dekFile,
+                dekPurpose = "dek-wrap-v2/revoked",
+                cacheKey = dekFile.absolutePath,
+                verifyMasterKey = { allowCreation ->
+                    if (!keyPresent) {
+                        check(allowCreation && !dekFile.exists()) { "未能读取本地加密密钥；请保留原数据并从备份恢复" }
+                    }
+                }
+            )
+            val plain = "keystore-bound-record".toByteArray()
+            val sealed = envCipher.seal(plain, "record")
+            repeat(8) { assertArrayEquals(plain, envCipher.open(sealed, "record")) }
+
+            // Simulate external AndroidKeyStore entry deletion
+            keyPresent = false
+            assertThrows(IllegalStateException::class.java) { envCipher.open(sealed, "record") }
+            assertThrows(IllegalStateException::class.java) { envCipher.seal(plain, "record") }
+        } finally {
+            EnvelopeLocalRecordCipher.clearCachedDeks()
+            tempDir.deleteRecursively()
+        }
+    }
+
     @Test fun nativePbkdf2MatchesBouncyCastleReference() {
         val salt = ByteArray(16) { (it + 1).toByte() }
         val password = "SyncPassword123!"

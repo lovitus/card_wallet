@@ -46,7 +46,8 @@ internal class EnvelopeLocalRecordCipher(
     private val masterCipher: LocalRecordCipher,
     private val dekFile: File,
     private val dekPurpose: String,
-    private val cacheKey: String
+    private val cacheKey: String,
+    private val verifyMasterKey: ((allowCreation: Boolean) -> Unit)? = null
 ) : LocalRecordCipher {
     private val random = SecureRandom()
 
@@ -99,8 +100,15 @@ internal class EnvelopeLocalRecordCipher(
     }
 
     private fun loadOrCreateDek(allowCreation: Boolean): ByteArray = synchronized(dekCacheLock) {
+        val mustAlreadyExist = dekFile.exists()
+        try {
+            verifyMasterKey?.invoke(allowCreation && !mustAlreadyExist)
+        } catch (e: Throwable) {
+            dekCache.remove(cacheKey)?.fill(0)
+            throw e
+        }
         dekCache[cacheKey]?.let { return@synchronized it }
-        if (dekFile.exists()) {
+        if (mustAlreadyExist) {
             val wrapped = dekFile.readBytes()
             val unwrapped = masterCipher.open(wrapped, dekPurpose)
             check(unwrapped.size == 32) { "本地数据密钥格式损坏；原数据已保留" }
@@ -137,26 +145,32 @@ internal class EnvelopeLocalRecordCipher(
 class AndroidLocalDataCipher(context: Context, private val alias: String = "card_wallet_local_data_v1") : LocalRecordCipher {
     private val appFilesDir = context.applicationContext.filesDir
     private val marker = File(appFilesDir, "$alias.marker")
+    private val dekFile = File(appFilesDir, "$alias.dek")
     // Cache only the non-exportable Keystore handle for this short-lived cipher instance.
     private var keyHandle: SecretKey? = null
     private val masterDelegate = AesLocalRecordCipher { allowCreation -> loadKey(allowCreation) }
     private val envelopeDelegate = EnvelopeLocalRecordCipher(
         masterCipher = masterDelegate,
-        dekFile = File(appFilesDir, "$alias.dek"),
+        dekFile = dekFile,
         dekPurpose = "dek-wrap-v2/$alias",
-        cacheKey = "${appFilesDir.absolutePath}/$alias"
+        cacheKey = "${appFilesDir.absolutePath}/$alias",
+        verifyMasterKey = { allowCreation -> loadKey(allowCreation) }
     )
     override fun seal(plaintext: ByteArray, purpose: String) = envelopeDelegate.seal(plaintext, purpose)
     override fun open(envelope: ByteArray, purpose: String) = envelopeDelegate.open(envelope, purpose)
 
     private fun loadKey(allowCreation: Boolean): SecretKey = synchronized(keyLock) {
-        keyHandle?.let { return@synchronized it }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val cached = keyHandle
+        if (cached != null) {
+            if (store.containsAlias(alias)) return@synchronized cached
+            keyHandle = null
+        }
         (store.getKey(alias, null) as? SecretKey)?.let {
             keyHandle = it
             return@synchronized it
         }
-        check(allowCreation && !marker.exists()) { "未能读取本地加密密钥；请保留原数据并从备份恢复" }
+        check(allowCreation && !marker.exists() && !dekFile.exists()) { "未能读取本地加密密钥；请保留原数据并从备份恢复" }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
