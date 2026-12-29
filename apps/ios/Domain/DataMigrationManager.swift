@@ -2,7 +2,7 @@ import Foundation
 
 public class DataMigrationManager {
     private static let formatterLock = NSLock()
-    private nonisolated(unsafe) static let validDateFormatters: [DateFormatter] = [
+    private static let validDateFormatters: [DateFormatter] = [
         "yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd'T'HH:mm:ssZ",
         "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd", "EEE MMM dd HH:mm:ss zzz yyyy"
     ].map { format in
@@ -24,7 +24,7 @@ public class DataMigrationManager {
         return iso
     }()
 
-    private nonisolated(unsafe) static let modifyTimeFormatters: [DateFormatter] = [
+    private static let modifyTimeFormatters: [DateFormatter] = [
         "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd HH:mm:ss",
         "yyyy-MM-dd HH:mm:ss.SSS", "yyyy/MM/dd HH:mm:ss.SSS",
         "yyyy-MM-dd", "yyyy/MM/dd"

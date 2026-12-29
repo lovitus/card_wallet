@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import Metal
 @testable import CreditCardMac
 
 final class WalletBrandingTests: XCTestCase {
@@ -111,9 +112,33 @@ final class WalletBrandingTests: XCTestCase {
             }
             .padding(24).background(palette.background)
             .environment(\.walletPalette, palette).environment(\.colorScheme, scheme)
-            let renderer = ImageRenderer(content: content)
-            renderer.scale = 2
-            let image = try XCTUnwrap(renderer.nsImage)
+            let image: NSImage
+            if MTLCreateSystemDefaultDevice() != nil {
+                let renderer = ImageRenderer(content: content)
+                renderer.scale = 2
+                image = try XCTUnwrap(renderer.nsImage)
+            } else {
+                let host = NSHostingView(rootView: content)
+                let fitting = host.fittingSize
+                let size = NSSize(width: max(fitting.width, 1056), height: max(fitting.height, 480))
+                let window = NSWindow(
+                    contentRect: NSRect(origin: .zero, size: size),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                defer { window.orderOut(nil) }
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                host.frame = NSRect(origin: .zero, size: size)
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let rendered = NSImage(size: size)
+                rendered.addRepresentation(bitmap)
+                image = rendered
+            }
             XCTAssertGreaterThan(image.size.width, 0)
             try save(image, name: scheme == .dark ? "macos-brand-dark" : "macos-brand-light")
         }

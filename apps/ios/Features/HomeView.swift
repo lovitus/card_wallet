@@ -534,7 +534,7 @@ struct HomeView: View {
                                 }
                             },
                             onContextMenuAction: { action, card in
-                                handleCardAction(action, for: card)
+                                handleQuickBridgeAction(action, for: card)
                             },
                             canReorderManually: sortBy == .manual && syncCoordinator.cards.count > 1
                         )
@@ -1318,15 +1318,15 @@ private enum HomeViewQuickActionBridge {
 }
 
 private extension HomeView {
-    func handleCardAction(_ bridge: HomeViewQuickActionBridge, for card: SharedCard) {
+    func handleQuickBridgeAction(_ bridge: HomeViewQuickActionBridge, for card: SharedCard) {
         switch bridge {
-        case .toggleFavorite: handleCardAction(CardQuickAction.toggleFavorite, for: card)
-        case .edit: handleCardAction(CardQuickAction.edit, for: card)
-        case .moveUp: handleCardAction(CardQuickAction.moveUp, for: card)
-        case .moveDown: handleCardAction(CardQuickAction.moveDown, for: card)
-        case .moveTop: handleCardAction(CardQuickAction.moveTop, for: card)
-        case .openReorderSheet: handleCardAction(CardQuickAction.openReorderSheet, for: card)
-        case .delete: handleCardAction(CardQuickAction.delete, for: card)
+        case .toggleFavorite: handleCardAction(.toggleFavorite, for: card)
+        case .edit: handleCardAction(.edit, for: card)
+        case .moveUp: handleCardAction(.moveUp, for: card)
+        case .moveDown: handleCardAction(.moveDown, for: card)
+        case .moveTop: handleCardAction(.moveTop, for: card)
+        case .openReorderSheet: handleCardAction(.openReorderSheet, for: card)
+        case .delete: handleCardAction(.delete, for: card)
         }
     }
 }

@@ -1,9 +1,34 @@
 import XCTest
 import SwiftUI
+import AppKit
+import Metal
 @testable import CreditCardMac
 
 @MainActor
 final class WalletWindowAppearanceTests: XCTestCase {
+    private func renderBitmap<V: View>(_ content: V, size: NSSize, scheme: ColorScheme) throws -> NSBitmapImageRep {
+        if MTLCreateSystemDefaultDevice() != nil {
+            let renderer = ImageRenderer(content: content)
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.orderOut(nil) }
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: content)
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
     func testWindowBackgroundIsUniformForEverySkinAppearanceAndTransparencySetting() throws {
         let suiteName = "wallet-background-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -13,19 +38,25 @@ final class WalletWindowAppearanceTests: XCTestCase {
         for skin in WalletSkin.allCases {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = WalletPalette(skin: skin, scheme: scheme)
-                let reference = ImageRenderer(content: palette.background.frame(width: 1, height: 1))
-                let referenceBitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(reference.cgImage))
+                let referenceBitmap = try renderBitmap(
+                    palette.background.frame(width: 2, height: 2).environment(\.colorScheme, scheme),
+                    size: NSSize(width: 2, height: 2),
+                    scheme: scheme
+                )
                 let expected = try XCTUnwrap(referenceBitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
                 for reduceTransparency in [false, true] {
                     appearance.reduceTransparency = reduceTransparency
-                    let renderer = ImageRenderer(content: WalletBackground(palette: palette)
-                        .frame(width: 800, height: 600)
-                        .environmentObject(appearance)
-                        .environment(\.colorScheme, scheme))
-                    let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                    let bitmap = try renderBitmap(
+                        WalletBackground(palette: palette)
+                            .frame(width: 800, height: 600)
+                            .environmentObject(appearance)
+                            .environment(\.colorScheme, scheme),
+                        size: NSSize(width: 800, height: 600),
+                        scheme: scheme
+                    )
                     for point in [(0, 0), (100, 100), (400, 300), (799, 599)] {
                         let actual = try XCTUnwrap(bitmap.colorAt(x: point.0, y: point.1)?.usingColorSpace(.sRGB))
-                        XCTAssertEqual(actual.alphaComponent, 1)
+                        XCTAssertEqual(actual.alphaComponent, 1, accuracy: 0.01)
                         XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.01)
                         XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.01)
                         XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.01)

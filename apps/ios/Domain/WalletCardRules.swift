@@ -11,7 +11,7 @@ public enum WalletCardRules {
     private static let mmyySlashRegex = try! NSRegularExpression(pattern: "^(\\d{1,2})\\s*/\\s*(\\d{2}|\\d{4})$")
     private static let isoExpiryRegex = try! NSRegularExpression(pattern: "^(\\d{4})-(\\d{1,2})(?:-\\d{1,2})?$")
     private static let formatterLock = NSLock()
-    private nonisolated(unsafe) static let decimalFormatter: NumberFormatter = {
+    private static let decimalFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         return formatter

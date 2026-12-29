@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 import SwiftUI
 import UIKit
@@ -58,9 +59,42 @@ final class BrandingContractTests: XCTestCase {
                 .padding(16).frame(width: 382)
                 .environment(\.colorScheme, scheme).environment(\.dynamicTypeSize, size)
                 .background(scheme == .dark ? Color.black : Color.white)
-                let renderer = ImageRenderer(content: content)
-                renderer.scale = 2
-                let image = try XCTUnwrap(renderer.uiImage)
+                let image: UIImage
+                if MTLCreateSystemDefaultDevice() != nil {
+                    let renderer = ImageRenderer(content: content)
+                    renderer.scale = 2
+                    image = try XCTUnwrap(renderer.uiImage)
+                } else {
+                    let targetWidth: CGFloat = 382
+                    let host = UIHostingController(rootView: content)
+                    host.overrideUserInterfaceStyle = (scheme == .dark ? .dark : .light)
+                    let initialHeight = max(host.sizeThatFits(in: CGSize(width: targetWidth, height: 2000)).height, 320)
+                    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: targetWidth, height: initialHeight))
+                    window.overrideUserInterfaceStyle = (scheme == .dark ? .dark : .light)
+                    window.rootViewController = host
+                    window.isHidden = false
+                    host.view.frame = window.bounds
+                    host.view.setNeedsLayout()
+                    host.view.layoutIfNeeded()
+                    let finalSize = CGSize(
+                        width: targetWidth,
+                        height: max(host.sizeThatFits(in: CGSize(width: targetWidth, height: 2000)).height, 320)
+                    )
+                    window.frame = CGRect(origin: .zero, size: finalSize)
+                    host.view.frame = window.bounds
+                    host.view.layoutIfNeeded()
+
+                    let format = UIGraphicsImageRendererFormat.default()
+                    format.scale = 2
+                    let uikitRenderer = UIGraphicsImageRenderer(size: finalSize, format: format)
+                    image = uikitRenderer.image { ctx in
+                        (scheme == .dark ? UIColor.black : UIColor.white).setFill()
+                        ctx.fill(CGRect(origin: .zero, size: finalSize))
+                        host.view.layer.render(in: ctx.cgContext)
+                    }
+                    window.isHidden = true
+                    window.rootViewController = nil
+                }
                 XCTAssertEqual(image.size.width, 382, accuracy: 1)
                 XCTAssertGreaterThan(image.size.height, 200)
                 let attachment = XCTAttachment(image: image)
